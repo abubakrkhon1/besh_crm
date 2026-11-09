@@ -56,6 +56,7 @@ export function ProviderPricingWorkspace({ imports, locations, verificationCount
   const [inspection, setInspection] = useState<ProviderWorkbookInspection | null>(null)
   const [mapping, setMapping] = useState<ProviderPriceMapping | null>(null)
   const [acceptPartial, setAcceptPartial] = useState(false)
+  const [verifyingLocationId, setVerifyingLocationId] = useState<string | null>(null)
   const [pending, startTransition] = useTransition()
   const [locationSearch, setLocationSearch] = useState('')
   const [locationProvider, setLocationProvider] = useState<'all' | PriceProvider>('all')
@@ -116,6 +117,17 @@ export function ProviderPricingWorkspace({ imports, locations, verificationCount
       const result = await verifyProviderLocationsWithGoogle()
       if (result.ok) toast.success(result.message)
       else toast.error(result.message)
+      if (result.reviewed) window.location.reload()
+    })
+  }
+
+  function verifyLocation(locationId: string) {
+    setVerifyingLocationId(locationId)
+    startTransition(async () => {
+      const result = await verifyProviderLocationsWithGoogle({ locationId })
+      if (result.ok) toast.success(result.message)
+      else toast.error(result.message)
+      setVerifyingLocationId(null)
       if (result.reviewed) window.location.reload()
     })
   }
@@ -278,7 +290,7 @@ export function ProviderPricingWorkspace({ imports, locations, verificationCount
                 <TableCell className="font-semibold tabular-nums">{money(location.latest_besh_price)}</TableCell>
                 <TableCell className="font-medium tabular-nums text-emerald-600">{money(location.savings_per_gallon)}</TableCell>
                 <TableCell>{location.latest_effective_date ?? '—'}</TableCell>
-                <TableCell><Badge variant={location.google_verification_status === 'verified' ? 'default' : 'secondary'}>{location.google_verification_status.replaceAll('_', ' ')}</Badge></TableCell>
+                <TableCell><div className="flex items-center gap-2"><Badge variant={location.google_verification_status === 'verified' ? 'default' : 'secondary'}>{location.google_verification_status.replaceAll('_', ' ')}</Badge>{location.google_verification_status !== 'verified' && !location.missing_from_latest_import && <Button type="button" size="sm" variant="outline" disabled={pending} onClick={() => verifyLocation(location.id)}><MapPinCheck />{verifyingLocationId === location.id ? 'Verifying…' : 'Verify now'}</Button>}</div></TableCell>
                 <TableCell className="pr-6"><Badge variant={location.missing_from_latest_import ? 'secondary' : 'default'}>{location.missing_from_latest_import ? 'Missing from latest file' : 'Current'}</Badge></TableCell>
               </TableRow>)}
               {!visibleLocations.length && <TableRow><TableCell colSpan={7} className="h-28 text-center text-muted-foreground">{error ? 'Provider pricing is not configured yet.' : locations.length ? 'No locations match this search.' : 'Import a provider workbook to add location prices.'}</TableCell></TableRow>}

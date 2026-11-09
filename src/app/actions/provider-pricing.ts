@@ -363,23 +363,29 @@ function placeMatchesProvider(provider: PriceProvider, name: string) {
   return /flying\s*j/i.test(name)
 }
 
-export async function verifyProviderLocationsWithGoogle(provider?: PriceProvider) {
+export async function verifyProviderLocationsWithGoogle(input?: { provider?: PriceProvider; locationId?: string }) {
   const { error } = await requireRoles(PRICING_ROLES)
-  if (error) return { ok: false, message: 'You do not have permission to verify locations.', verified: 0, reviewed: 0 }
+  if (error) return { ok: false, message: 'You do not have permission to verify locations.', verified: 0, reviewed: 0, failed: 0 }
   const apiKey = process.env.GOOGLE_MAPS_API_KEY
-  if (!apiKey) return { ok: false, message: 'Set GOOGLE_MAPS_API_KEY on the CRM server before verifying locations.', verified: 0, reviewed: 0 }
+  if (!apiKey) return { ok: false, message: 'Set GOOGLE_MAPS_API_KEY on the CRM server before verifying locations.', verified: 0, reviewed: 0, failed: 0 }
+  if (input?.locationId && !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(input.locationId)) {
+    return { ok: false, message: 'The selected location is invalid.', verified: 0, reviewed: 0, failed: 0 }
+  }
   const db = await createClient() as any
   let query = db.from('fuel_locations')
-    .select('id,provider,latitude,longitude')
-    .in('google_verification_status', ['unverified', 'pending', 'error'])
+    .select('id,provider,provider_location_id,city,state,latitude,longitude')
     .eq('missing_from_latest_import', false)
     .order('updated_at', { ascending: true })
-    .limit(20)
-  if (provider) query = query.eq('provider', provider)
+  if (input?.locationId) query = query.eq('id', input.locationId).limit(1)
+  else query = query.in('google_verification_status', ['unverified', 'pending', 'error']).limit(20)
+  if (input?.provider) query = query.eq('provider', input.provider)
   const { data: locations, error: locationsError } = await query
-  if (locationsError) return { ok: false, message: `Locations could not be loaded: ${locationsError.message}`, verified: 0, reviewed: 0 }
+  if (locationsError) return { ok: false, message: `Locations could not be loaded: ${locationsError.message}`, verified: 0, reviewed: 0, failed: 0 }
+  if (!locations?.length) return { ok: false, message: 'The selected location was not found or is missing from the latest provider file.', verified: 0, reviewed: 0, failed: 0 }
 
   let verified = 0
+  let failed = 0
+  let lastError = ''
   for (const location of locations ?? []) {
     try {
       const response = await fetch('https://places.googleapis.com/v1/places:searchNearby', {
@@ -416,18 +422,25 @@ export async function verifyProviderLocationsWithGoogle(provider?: PriceProvider
       if (updateError) throw new Error(updateError.message)
       if (matched) verified += 1
     } catch (caught) {
+      failed += 1
+      lastError = caught instanceof Error ? caught.message.slice(0, 500) : 'Google verification failed.'
       await db.from('fuel_locations').update({
         google_verification_status: 'error',
-        google_verification_error: caught instanceof Error ? caught.message.slice(0, 500) : 'Google verification failed.',
+        google_verification_error: lastError,
         google_verified_at: new Date().toISOString(),
       }).eq('id', location.id)
     }
   }
   revalidatePath('/crm/savings-pricing')
   return {
-    ok: true,
-    message: `Reviewed ${(locations ?? []).length} locations; ${verified} matched Google Maps.`,
+    ok: failed === 0,
+    message: input?.locationId
+      ? verified
+        ? `${locations[0].provider_location_id} in ${locations[0].city}, ${locations[0].state} matched Google Maps.`
+        : lastError || `${locations[0].provider_location_id} did not match Google Maps.`
+      : `Reviewed ${locations.length} locations; ${verified} matched Google Maps${failed ? ` and ${failed} failed` : ''}.`,
     verified,
-    reviewed: (locations ?? []).length,
+    reviewed: locations.length,
+    failed,
   }
 }
