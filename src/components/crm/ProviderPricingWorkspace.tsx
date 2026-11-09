@@ -1,11 +1,13 @@
 'use client'
 
 import { useMemo, useState, useTransition } from 'react'
-import { AlertTriangle, CheckCircle2, FileSpreadsheet, Upload } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, FileSpreadsheet, MapPinCheck, Upload } from 'lucide-react'
 import { toast } from 'sonner'
 import {
   importProviderPriceWorkbook,
+  inspectProviderPriceWorkbook,
   previewProviderPriceWorkbook,
+  verifyProviderLocationsWithGoogle,
   type ProviderPricePreview,
   type ProviderPricingDashboard,
 } from '@/app/actions/provider-pricing'
@@ -14,8 +16,10 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
+import { Field, FieldGroup, FieldLabel } from '@/components/ui/field'
+import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import type { PriceProvider } from '@/lib/provider-pricing/types'
+import { providerMappingFields, type PriceProvider, type ProviderPriceMapping, type ProviderWorkbookInspection } from '@/lib/provider-pricing/types'
 
 const providerNames: Record<PriceProvider, string> = { loves: "Love's", pilot: 'Pilot', flying_j: 'Flying J' }
 
@@ -30,10 +34,27 @@ function localDateKey() {
   return `${date.getFullYear()}-${month}-${day}`
 }
 
-export function ProviderPricingWorkspace({ imports, locations, error }: ProviderPricingDashboard) {
+const mappingLabels: Record<(typeof providerMappingFields)[number], { label: string; required: boolean }> = {
+  providerLocationId: { label: 'Provider location ID', required: true },
+  billingStationCode: { label: 'Billing station code', required: false },
+  city: { label: 'City', required: true },
+  state: { label: 'State', required: true },
+  latitude: { label: 'Latitude', required: true },
+  longitude: { label: 'Longitude', required: true },
+  pumpPrice: { label: 'Pump / retail price', required: true },
+  providerPrice: { label: 'BESH discounted price', required: true },
+  effectiveDate: { label: 'Effective date', required: true },
+  pricingMethod: { label: 'Pricing method', required: false },
+  customerAccount: { label: 'Customer account', required: false },
+  rackId: { label: 'Rack ID', required: false },
+}
+
+export function ProviderPricingWorkspace({ imports, locations, verificationCounts, error }: ProviderPricingDashboard) {
   const [provider, setProvider] = useState<PriceProvider>('loves')
   const [file, setFile] = useState<File | null>(null)
   const [preview, setPreview] = useState<ProviderPricePreview | null>(null)
+  const [inspection, setInspection] = useState<ProviderWorkbookInspection | null>(null)
+  const [mapping, setMapping] = useState<ProviderPriceMapping | null>(null)
   const [acceptPartial, setAcceptPartial] = useState(false)
   const [pending, startTransition] = useTransition()
   const [locationSearch, setLocationSearch] = useState('')
@@ -62,16 +83,40 @@ export function ProviderPricingWorkspace({ imports, locations, error }: Provider
     const data = new FormData()
     data.set('provider', provider)
     if (file) data.set('file', file)
+    if (mapping) data.set('mapping', JSON.stringify(mapping))
     return data
   }
 
-  function previewFile() {
+  function inspectFile() {
     if (!file) return toast.error('Choose an Excel workbook first.')
+    startTransition(async () => {
+      const result = await inspectProviderPriceWorkbook(formData())
+      if (result.ok && result.inspection) {
+        setInspection(result.inspection)
+        setMapping(result.inspection.suggestedMapping)
+      }
+      setPreview(null)
+      setAcceptPartial(false)
+      if (!result.ok) toast.error(result.message)
+    })
+  }
+
+  function previewFile() {
+    if (!file || !mapping) return toast.error('Choose how the workbook columns should be used.')
     startTransition(async () => {
       const result = await previewProviderPriceWorkbook(formData())
       setPreview(result)
       setAcceptPartial(false)
       if (!result.ok) toast.error(result.message)
+    })
+  }
+
+  function verifyLocations() {
+    startTransition(async () => {
+      const result = await verifyProviderLocationsWithGoogle()
+      if (result.ok) toast.success(result.message)
+      else toast.error(result.message)
+      if (result.reviewed) window.location.reload()
     })
   }
 
@@ -123,15 +168,50 @@ export function ProviderPricingWorkspace({ imports, locations, error }: Provider
         <CardContent className="space-y-4">
           <div className="grid gap-3 md:grid-cols-[220px_1fr_auto] md:items-end">
             <label className="space-y-1.5 text-sm font-medium">Provider
-              <select className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm" value={provider} onChange={(event) => { setProvider(event.target.value as PriceProvider); setPreview(null) }}>
+              <select className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm" value={provider} onChange={(event) => { setProvider(event.target.value as PriceProvider); setPreview(null); setInspection(null); setMapping(null) }}>
                 {Object.entries(providerNames).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
               </select>
             </label>
             <label className="space-y-1.5 text-sm font-medium">Excel workbook
-              <Input type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" onChange={(event) => { setFile(event.target.files?.[0] ?? null); setPreview(null) }} />
+              <Input type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" onChange={(event) => { setFile(event.target.files?.[0] ?? null); setPreview(null); setInspection(null); setMapping(null) }} />
             </label>
-            <Button type="button" onClick={previewFile} disabled={pending || !file}><Upload />{pending ? 'Reading…' : 'Preview import'}</Button>
+            <Button type="button" onClick={inspectFile} disabled={pending || !file}><Upload />{pending ? 'Reading…' : 'Map workbook'}</Button>
           </div>
+
+          {inspection && mapping && <div className="space-y-4 rounded-lg border p-4">
+            <div><h3 className="font-semibold">Map workbook columns</h3><p className="text-sm text-muted-foreground">Choose which provider column supplies each CRM value. This mapping will be saved for the next {providerNames[provider]} upload.</p></div>
+            <FieldGroup>
+              <Field className="max-w-sm">
+                <FieldLabel>Worksheet</FieldLabel>
+                <NativeSelect className="w-full" value={mapping.worksheet} onChange={(event) => {
+                  const worksheet = event.target.value
+                  setMapping({ worksheet, columns: {
+                    providerLocationId: '', city: '', state: '', latitude: '', longitude: '',
+                    pumpPrice: '', providerPrice: '', effectiveDate: '',
+                  } })
+                  setPreview(null)
+                }}>
+                  {inspection.worksheets.map((sheet) => <NativeSelectOption key={sheet.name} value={sheet.name}>{sheet.name}</NativeSelectOption>)}
+                </NativeSelect>
+              </Field>
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                {providerMappingFields.map((field) => {
+                  const headers = inspection.worksheets.find((sheet) => sheet.name === mapping.worksheet)?.headers ?? []
+                  return <Field key={field}>
+                    <FieldLabel>{mappingLabels[field].label}{mappingLabels[field].required ? ' *' : ''}</FieldLabel>
+                    <NativeSelect className="w-full" value={mapping.columns[field] ?? ''} onChange={(event) => {
+                      setMapping((current) => current ? { ...current, columns: { ...current.columns, [field]: event.target.value || undefined } } : current)
+                      setPreview(null)
+                    }}>
+                      <NativeSelectOption value="">{mappingLabels[field].required ? 'Select a column' : 'Not included'}</NativeSelectOption>
+                      {headers.map((header) => <NativeSelectOption key={header} value={header}>{header}</NativeSelectOption>)}
+                    </NativeSelect>
+                  </Field>
+                })}
+              </div>
+            </FieldGroup>
+            <div className="flex justify-end"><Button type="button" onClick={previewFile} disabled={pending}><CheckCircle2 />{pending ? 'Validating…' : 'Validate mapping and preview'}</Button></div>
+          </div>}
 
           {preview && !preview.ok && <Alert variant="destructive"><AlertTriangle /><AlertTitle>Workbook cannot be imported</AlertTitle><AlertDescription>{preview.message}</AlertDescription></Alert>}
           {preview?.ok && (
@@ -165,9 +245,9 @@ export function ProviderPricingWorkspace({ imports, locations, error }: Provider
       </Card>
 
       <Card>
-        <CardHeader>
-          <CardTitle>Current location prices</CardTitle>
-          <CardDescription>Customer savings are calculated as pump price minus BESH discounted price.</CardDescription>
+        <CardHeader className="flex-row items-start justify-between gap-4">
+          <div><CardTitle>Current location prices</CardTitle><CardDescription>Customer savings are calculated as pump price minus BESH discounted price. Google-verified locations are eligible for the mobile map.</CardDescription></div>
+          <Button type="button" variant="outline" onClick={verifyLocations} disabled={pending || !(verificationCounts.unverified || verificationCounts.pending || verificationCounts.error)}><MapPinCheck />Verify next 20</Button>
         </CardHeader>
         <div className="grid gap-3 border-y px-6 py-3 sm:grid-cols-[1fr_200px_auto] sm:items-center">
           <Input
@@ -190,7 +270,7 @@ export function ProviderPricingWorkspace({ imports, locations, error }: Provider
         </div>
         <CardContent className="px-0">
           <Table>
-            <TableHeader><TableRow><TableHead className="pl-6">Location</TableHead><TableHead>Pump price</TableHead><TableHead>BESH discounted price</TableHead><TableHead>Customer savings</TableHead><TableHead>Effective date</TableHead><TableHead className="pr-6">Status</TableHead></TableRow></TableHeader>
+            <TableHeader><TableRow><TableHead className="pl-6">Location</TableHead><TableHead>Pump price</TableHead><TableHead>BESH discounted price</TableHead><TableHead>Customer savings</TableHead><TableHead>Effective date</TableHead><TableHead>Google Maps</TableHead><TableHead className="pr-6">Status</TableHead></TableRow></TableHeader>
             <TableBody>
               {visibleLocations.map((location) => <TableRow key={location.id}>
                 <TableCell className="pl-6"><p className="font-medium">{providerNames[location.provider]} #{location.provider_location_id}</p><p className="text-xs text-muted-foreground">{location.city}, {location.state}</p></TableCell>
@@ -198,9 +278,10 @@ export function ProviderPricingWorkspace({ imports, locations, error }: Provider
                 <TableCell className="font-semibold tabular-nums">{money(location.latest_besh_price)}</TableCell>
                 <TableCell className="font-medium tabular-nums text-emerald-600">{money(location.savings_per_gallon)}</TableCell>
                 <TableCell>{location.latest_effective_date ?? '—'}</TableCell>
+                <TableCell><Badge variant={location.google_verification_status === 'verified' ? 'default' : 'secondary'}>{location.google_verification_status.replaceAll('_', ' ')}</Badge></TableCell>
                 <TableCell className="pr-6"><Badge variant={location.missing_from_latest_import ? 'secondary' : 'default'}>{location.missing_from_latest_import ? 'Missing from latest file' : 'Current'}</Badge></TableCell>
               </TableRow>)}
-              {!visibleLocations.length && <TableRow><TableCell colSpan={6} className="h-28 text-center text-muted-foreground">{error ? 'Provider pricing is not configured yet.' : locations.length ? 'No locations match this search.' : 'Import a provider workbook to add location prices.'}</TableCell></TableRow>}
+              {!visibleLocations.length && <TableRow><TableCell colSpan={7} className="h-28 text-center text-muted-foreground">{error ? 'Provider pricing is not configured yet.' : locations.length ? 'No locations match this search.' : 'Import a provider workbook to add location prices.'}</TableCell></TableRow>}
             </TableBody>
           </Table>
           {filteredLocations.length > locationPageSize && <div className="flex items-center justify-between border-t px-6 py-3">

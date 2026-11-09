@@ -20,6 +20,28 @@ export type ProviderPriceMapping = {
   }
 }
 
+export const providerMappingFields = [
+  'providerLocationId',
+  'billingStationCode',
+  'city',
+  'state',
+  'latitude',
+  'longitude',
+  'pumpPrice',
+  'providerPrice',
+  'effectiveDate',
+  'pricingMethod',
+  'customerAccount',
+  'rackId',
+] as const
+
+export type ProviderMappingField = (typeof providerMappingFields)[number]
+
+export type ProviderWorkbookInspection = {
+  worksheets: Array<{ name: string; headers: string[] }>
+  suggestedMapping: ProviderPriceMapping
+}
+
 export type NormalizedProviderPriceRow = {
   sourceRowNumber: number
   providerLocationId: string

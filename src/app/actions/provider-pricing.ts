@@ -3,8 +3,8 @@
 import { createHash } from 'node:crypto'
 import { revalidatePath } from 'next/cache'
 import { createClient, requireRoles } from '@/lib/supabase/server'
-import { lovesPriceMapping, parseProviderWorkbook } from '@/lib/provider-pricing/workbook'
-import { priceProviders, type PriceProvider, type ProviderPriceMapping } from '@/lib/provider-pricing/types'
+import { inspectProviderWorkbook, lovesPriceMapping, parseProviderWorkbook } from '@/lib/provider-pricing/workbook'
+import { priceProviders, providerMappingFields, type PriceProvider, type ProviderPriceMapping, type ProviderWorkbookInspection } from '@/lib/provider-pricing/types'
 
 const MAX_FILE_BYTES = 10 * 1024 * 1024
 const PRICING_ROLES = ['owner', 'admin', 'general_manager'] as const
@@ -31,6 +31,13 @@ export type ProviderPricePreview = {
     pumpPrice: number
     providerPrice: number
   }>
+}
+
+export type ProviderWorkbookInspectionResult = {
+  ok: boolean
+  message: string
+  fileHash?: string
+  inspection?: ProviderWorkbookInspection
 }
 
 export type ProviderPriceImportResult = {
@@ -69,7 +76,9 @@ export type ProviderPricingDashboard = {
     latest_besh_price: number | null
     latest_effective_date: string | null
     savings_per_gallon: number | null
+    google_verification_status: string
   }>
+  verificationCounts: Record<string, number>
   error: string | null
 }
 
@@ -103,11 +112,78 @@ async function activeMapping(db: any, provider: PriceProvider) {
     }
     throw new Error(`The provider mapping could not be loaded: ${error.message}`)
   }
-  if (!data && provider !== 'loves') throw new Error('No active workbook mapping exists for this provider yet.')
   const mapping: ProviderPriceMapping = data
     ? { worksheet: data.worksheet_name, columns: data.column_mapping }
     : lovesPriceMapping
   return { id: data?.id ?? null, mapping }
+}
+
+function mappingFromFormData(formData: FormData): ProviderPriceMapping {
+  let value: unknown
+  try {
+    value = JSON.parse(String(formData.get('mapping') ?? ''))
+  } catch {
+    throw new Error('The column mapping is invalid. Map the workbook columns again.')
+  }
+  if (!value || typeof value !== 'object') throw new Error('The column mapping is invalid.')
+  const candidate = value as { worksheet?: unknown; columns?: Record<string, unknown> }
+  if (typeof candidate.worksheet !== 'string' || !candidate.worksheet.trim() || !candidate.columns) {
+    throw new Error('Choose a worksheet and map its columns.')
+  }
+  const columns: Record<string, string | undefined> = {}
+  for (const field of providerMappingFields) {
+    const header = candidate.columns[field]
+    if (header != null && typeof header !== 'string') throw new Error('The column mapping is invalid.')
+    columns[field] = typeof header === 'string' && header.trim() ? header.trim() : undefined
+  }
+  for (const required of ['providerLocationId', 'city', 'state', 'latitude', 'longitude', 'pumpPrice', 'providerPrice', 'effectiveDate'] as const) {
+    if (!columns[required]) throw new Error(`Map the required “${required}” field before previewing.`)
+  }
+  const requiredValues = ['providerLocationId', 'city', 'state', 'latitude', 'longitude', 'pumpPrice', 'providerPrice', 'effectiveDate']
+    .map((field) => columns[field])
+  if (new Set(requiredValues).size !== requiredValues.length) throw new Error('Each required field must use a different workbook column.')
+  return { worksheet: candidate.worksheet.trim(), columns: columns as ProviderPriceMapping['columns'] }
+}
+
+async function saveActiveMapping(db: any, provider: PriceProvider, mapping: ProviderPriceMapping) {
+  const { data: current, error: loadError } = await db.from('provider_price_file_mappings')
+    .select('id').eq('provider', provider).eq('is_active', true).order('updated_at', { ascending: false }).limit(1).maybeSingle()
+  if (loadError) throw new Error(`The provider mapping could not be loaded: ${loadError.message}`)
+  if (current) {
+    const { data, error } = await db.from('provider_price_file_mappings').update({
+      worksheet_name: mapping.worksheet,
+      column_mapping: mapping.columns,
+      updated_at: new Date().toISOString(),
+    }).eq('id', current.id).select('id').single()
+    if (error) throw new Error(`The provider mapping could not be saved: ${error.message}`)
+    return data.id as string
+  }
+  const { data, error } = await db.from('provider_price_file_mappings').insert({
+    provider,
+    name: `${provider} configurable mapping`,
+    worksheet_name: mapping.worksheet,
+    column_mapping: mapping.columns,
+    is_active: true,
+  }).select('id').single()
+  if (error) throw new Error(`The provider mapping could not be saved: ${error.message}`)
+  return data.id as string
+}
+
+export async function inspectProviderPriceWorkbook(formData: FormData): Promise<ProviderWorkbookInspectionResult> {
+  const { error } = await requireRoles(PRICING_ROLES)
+  if (error) return { ok: false, message: 'You do not have permission to import provider pricing.' }
+  const provider = providerOf(formData.get('provider'))
+  if (!provider) return { ok: false, message: 'Choose a supported provider.' }
+  try {
+    const { file, bytes, hash } = await uploadedFile(formData)
+    const db = await createClient() as any
+    const { mapping } = await activeMapping(db, provider)
+    const inspection = await inspectProviderWorkbook(bytes, mapping)
+    return { ok: true, message: `${file.name} is ready to map.`, fileHash: hash, inspection }
+  } catch (caught) {
+    console.error('inspectProviderPriceWorkbook:', caught)
+    return { ok: false, message: caught instanceof Error ? caught.message : 'The workbook could not be read.' }
+  }
 }
 
 export async function previewProviderPriceWorkbook(formData: FormData): Promise<ProviderPricePreview> {
@@ -119,7 +195,7 @@ export async function previewProviderPriceWorkbook(formData: FormData): Promise<
   try {
     const { file, bytes, hash } = await uploadedFile(formData)
     const db = await createClient() as any
-    const { id: mappingId, mapping } = await activeMapping(db, provider)
+    const mapping = mappingFromFormData(formData)
     const parsed = await parseProviderWorkbook(bytes, mapping)
     if (parsed.effectiveDates.length !== 1) {
       return { ok: false, message: 'A daily workbook must contain exactly one effective date.' }
@@ -158,7 +234,7 @@ export async function previewProviderPriceWorkbook(formData: FormData): Promise<
       message: `${file.name} is ready for review.`,
       fileHash: hash,
       provider,
-      mappingId,
+      mappingId: null,
       effectiveDate: parsed.effectiveDates[0],
       totalRows: parsed.rows.length + parsed.errors.length,
       validRows: parsed.rows.length,
@@ -188,14 +264,14 @@ export async function importProviderPriceWorkbook(formData: FormData): Promise<P
     const expectedHash = String(formData.get('expectedHash') ?? '')
     if (!expectedHash || expectedHash !== hash) throw new Error('The selected workbook changed after preview. Preview it again.')
     const db = await createClient() as any
-    const { id: mappingId, mapping } = await activeMapping(db, provider)
-    if (!mappingId) throw new Error('Apply the provider-pricing database migration before importing a workbook.')
+    const mapping = mappingFromFormData(formData)
     const parsed = await parseProviderWorkbook(bytes, mapping)
     if (parsed.effectiveDates.length !== 1) throw new Error('A daily workbook must contain exactly one effective date.')
     if (parsed.errors.length && formData.get('acceptPartial') !== 'true') {
       throw new Error('This workbook has rejected rows. Confirm that you want to import only the valid rows.')
     }
 
+    const mappingId = await saveActiveMapping(db, provider, mapping)
     const { data, error: importError } = await db.rpc('import_provider_station_prices', {
       p_provider: provider,
       p_mapping_id: mappingId,
@@ -226,12 +302,12 @@ export async function importProviderPriceWorkbook(formData: FormData): Promise<P
 
 export async function getProviderPricingDashboard(): Promise<ProviderPricingDashboard> {
   const { error } = await requireRoles(PRICING_ROLES)
-  if (error) return { imports: [], locations: [], error: 'You do not have permission to view provider pricing.' }
+  if (error) return { imports: [], locations: [], verificationCounts: {}, error: 'You do not have permission to view provider pricing.' }
   const db = await createClient() as any
   const [importsResult, locationsResult] = await Promise.all([
     db.from('provider_price_imports').select('*').order('created_at', { ascending: false }).limit(20),
     db.from('fuel_locations')
-      .select('id, provider, provider_location_id, city, state, location_status, customer_price_per_gallon, missing_from_latest_import, fuel_location_prices(pump_price_per_gallon, provider_price_per_gallon, effective_date)')
+      .select('id, provider, provider_location_id, city, state, location_status, customer_price_per_gallon, missing_from_latest_import, google_verification_status, fuel_location_prices(pump_price_per_gallon, provider_price_per_gallon, effective_date)')
       .order('provider')
       .order('state')
       .order('city')
@@ -241,7 +317,7 @@ export async function getProviderPricingDashboard(): Promise<ProviderPricingDash
   ])
   if (importsResult.error || locationsResult.error) {
     const missingTable = importsResult.error?.code === '42P01' || locationsResult.error?.code === '42P01'
-    return { imports: [], locations: [], error: missingTable ? 'Apply the provider-pricing database migration to enable imports.' : 'Provider pricing could not be loaded.' }
+    return { imports: [], locations: [], verificationCounts: {}, error: missingTable ? 'Apply the provider-pricing database migration to enable imports.' : 'Provider pricing could not be loaded.' }
   }
   const locations = (locationsResult.data ?? []).map((location: any) => {
     const prices = [...(location.fuel_location_prices ?? [])].sort((a, b) => b.effective_date.localeCompare(a.effective_date))
@@ -257,5 +333,101 @@ export async function getProviderPricingDashboard(): Promise<ProviderPricingDash
       savings_per_gallon: pump == null || beshPrice == null ? null : Math.round((pump - beshPrice) * 1000) / 1000,
     }
   })
-  return { imports: importsResult.data ?? [], locations, error: null }
+  const verificationCounts = locations.reduce((counts: Record<string, number>, location: any) => {
+    const status = location.google_verification_status ?? 'unverified'
+    counts[status] = (counts[status] ?? 0) + 1
+    return counts
+  }, {})
+  return { imports: importsResult.data ?? [], locations, verificationCounts, error: null }
+}
+
+type GooglePlace = {
+  id?: string
+  displayName?: { text?: string }
+  location?: { latitude?: number; longitude?: number }
+}
+
+function distanceMeters(a: { latitude: number; longitude: number }, b: { latitude: number; longitude: number }) {
+  const radians = (degrees: number) => degrees * Math.PI / 180
+  const dLat = radians(b.latitude - a.latitude)
+  const dLon = radians(b.longitude - a.longitude)
+  const lat1 = radians(a.latitude)
+  const lat2 = radians(b.latitude)
+  const value = Math.sin(dLat / 2) ** 2 + Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLon / 2) ** 2
+  return 6_371_000 * 2 * Math.atan2(Math.sqrt(value), Math.sqrt(1 - value))
+}
+
+function placeMatchesProvider(provider: PriceProvider, name: string) {
+  if (provider === 'loves') return /love'?s/i.test(name)
+  if (provider === 'pilot') return /\bpilot\b/i.test(name)
+  return /flying\s*j/i.test(name)
+}
+
+export async function verifyProviderLocationsWithGoogle(provider?: PriceProvider) {
+  const { error } = await requireRoles(PRICING_ROLES)
+  if (error) return { ok: false, message: 'You do not have permission to verify locations.', verified: 0, reviewed: 0 }
+  const apiKey = process.env.GOOGLE_MAPS_API_KEY
+  if (!apiKey) return { ok: false, message: 'Set GOOGLE_MAPS_API_KEY on the CRM server before verifying locations.', verified: 0, reviewed: 0 }
+  const db = await createClient() as any
+  let query = db.from('fuel_locations')
+    .select('id,provider,latitude,longitude')
+    .in('google_verification_status', ['unverified', 'pending', 'error'])
+    .eq('missing_from_latest_import', false)
+    .order('updated_at', { ascending: true })
+    .limit(20)
+  if (provider) query = query.eq('provider', provider)
+  const { data: locations, error: locationsError } = await query
+  if (locationsError) return { ok: false, message: `Locations could not be loaded: ${locationsError.message}`, verified: 0, reviewed: 0 }
+
+  let verified = 0
+  for (const location of locations ?? []) {
+    try {
+      const response = await fetch('https://places.googleapis.com/v1/places:searchNearby', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Goog-Api-Key': apiKey,
+          'X-Goog-FieldMask': 'places.id,places.displayName,places.location',
+        },
+        body: JSON.stringify({
+          includedTypes: ['gas_station'],
+          maxResultCount: 10,
+          rankPreference: 'DISTANCE',
+          locationRestriction: { circle: { center: { latitude: Number(location.latitude), longitude: Number(location.longitude) }, radius: 1_000 } },
+        }),
+      })
+      if (!response.ok) throw new Error(`Google Places returned ${response.status}`)
+      const payload = await response.json() as { places?: GooglePlace[] }
+      const origin = { latitude: Number(location.latitude), longitude: Number(location.longitude) }
+      const matched = (payload.places ?? []).map((place) => ({
+        place,
+        distance: place.location?.latitude != null && place.location.longitude != null
+          ? distanceMeters(origin, { latitude: place.location.latitude, longitude: place.location.longitude })
+          : Number.POSITIVE_INFINITY,
+      })).find(({ place, distance }) => distance <= 750 && placeMatchesProvider(location.provider, place.displayName?.text ?? ''))
+      const status = matched ? 'verified' : 'mismatch'
+      const { error: updateError } = await db.from('fuel_locations').update({
+        google_verification_status: status,
+        google_place_id: matched?.place.id ?? null,
+        google_verified_at: new Date().toISOString(),
+        google_verification_error: matched ? null : 'No matching provider gas station was found within 750 meters.',
+        updated_at: new Date().toISOString(),
+      }).eq('id', location.id)
+      if (updateError) throw new Error(updateError.message)
+      if (matched) verified += 1
+    } catch (caught) {
+      await db.from('fuel_locations').update({
+        google_verification_status: 'error',
+        google_verification_error: caught instanceof Error ? caught.message.slice(0, 500) : 'Google verification failed.',
+        google_verified_at: new Date().toISOString(),
+      }).eq('id', location.id)
+    }
+  }
+  revalidatePath('/crm/savings-pricing')
+  return {
+    ok: true,
+    message: `Reviewed ${(locations ?? []).length} locations; ${verified} matched Google Maps.`,
+    verified,
+    reviewed: (locations ?? []).length,
+  }
 }

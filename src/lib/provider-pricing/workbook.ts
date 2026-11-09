@@ -1,5 +1,5 @@
 import readXlsxFile, { type CellValue, type Row } from 'read-excel-file/node'
-import type { NormalizedProviderPriceRow, ProviderPriceMapping, ProviderWorkbookParseResult } from './types'
+import type { NormalizedProviderPriceRow, ProviderPriceMapping, ProviderWorkbookInspection, ProviderWorkbookParseResult } from './types'
 
 const MAX_ROWS = 10_000
 
@@ -120,6 +120,64 @@ export async function parseProviderWorkbook(
   const worksheet = sheets.find((sheet) => sheet.sheet === mapping.worksheet)
   if (!worksheet) throw new Error(`Worksheet “${mapping.worksheet}” was not found.`)
   return parseProviderSheet(worksheet.data, mapping, worksheet.sheet)
+}
+
+const HEADER_SUGGESTIONS: Record<keyof ProviderPriceMapping['columns'], RegExp[]> = {
+  providerLocationId: [/store.*(?:no|number|id)/i, /station.*(?:no|number|id)/i, /location.*(?:no|number|id)/i],
+  billingStationCode: [/billing.*station.*code/i],
+  city: [/^city$/i],
+  state: [/^state$/i, /state.*code/i],
+  latitude: [/^lat(?:itude)?$/i],
+  longitude: [/^(?:lon|lng|longitude)$/i],
+  pumpPrice: [/retail.*price/i, /pump.*price/i],
+  providerPrice: [/best.*discount.*price/i, /discount.*price/i, /network.*price/i],
+  effectiveDate: [/effective.*date/i, /price.*date/i],
+  pricingMethod: [/discount.*type/i, /pricing.*method/i],
+  customerAccount: [/^customer$/i, /customer.*account/i],
+  rackId: [/rack.*id/i],
+}
+
+function suggestColumns(headers: string[], saved?: ProviderPriceMapping['columns']): ProviderPriceMapping['columns'] {
+  const pick = (field: keyof ProviderPriceMapping['columns']) => {
+    const savedHeader = saved?.[field]
+    if (savedHeader && headers.includes(savedHeader)) return savedHeader
+    return headers.find((header) => HEADER_SUGGESTIONS[field].some((pattern) => pattern.test(header)))
+  }
+  return {
+    providerLocationId: pick('providerLocationId') ?? '',
+    billingStationCode: pick('billingStationCode'),
+    city: pick('city') ?? '',
+    state: pick('state') ?? '',
+    latitude: pick('latitude') ?? '',
+    longitude: pick('longitude') ?? '',
+    pumpPrice: pick('pumpPrice') ?? '',
+    providerPrice: pick('providerPrice') ?? '',
+    effectiveDate: pick('effectiveDate') ?? '',
+    pricingMethod: pick('pricingMethod'),
+    customerAccount: pick('customerAccount'),
+    rackId: pick('rackId'),
+  }
+}
+
+export async function inspectProviderWorkbook(
+  bytes: ArrayBuffer,
+  savedMapping?: ProviderPriceMapping,
+): Promise<ProviderWorkbookInspection> {
+  const sheets = await readXlsxFile(Buffer.from(bytes))
+  if (!sheets.length) throw new Error('The workbook does not contain any worksheets.')
+  const worksheets = sheets.map((sheet) => ({
+    name: sheet.sheet,
+    headers: [...new Set((sheet.data[0] ?? []).map(text).filter(Boolean))],
+  }))
+  const selected = worksheets.find((sheet) => sheet.name === savedMapping?.worksheet) ?? worksheets[0]
+  if (!selected.headers.length) throw new Error(`Worksheet “${selected.name}” does not contain a header row.`)
+  return {
+    worksheets,
+    suggestedMapping: {
+      worksheet: selected.name,
+      columns: suggestColumns(selected.headers, savedMapping?.columns),
+    },
+  }
 }
 
 export const lovesPriceMapping: ProviderPriceMapping = {
