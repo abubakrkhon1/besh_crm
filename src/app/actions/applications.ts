@@ -15,6 +15,7 @@ import {
   type ApplicationSubmission,
 } from '@/lib/validation/applications'
 import { revalidatePath } from 'next/cache'
+import { escapeEmailHtml, sendApplicationEmail } from '@/lib/email/resend'
 
 const APPLICATION_ROLES = ['owner', 'admin', 'general_manager', 'sales_manager'] as const
 
@@ -58,13 +59,11 @@ export async function getApplicationPage({
   pageSize = 25,
   search,
   status,
-  dateFilter = 'all',
 }: {
   page?: number
   pageSize?: number
   search?: string
   status?: ApplicationStatus
-  dateFilter?: 'all' | 'this_month' | 'last_30_days'
 }): Promise<ApplicationPage> {
   const safePage = Math.max(1, Math.floor(page))
   const safePageSize = Math.min(100, Math.max(10, Math.floor(pageSize)))
@@ -79,8 +78,6 @@ export async function getApplicationPage({
     .order('id', { ascending: false })
 
   if (status) query = query.eq('status', status)
-  const rangeStart = applicationDateRangeStart(dateFilter)
-  if (rangeStart) query = query.gte('created_at', rangeStart)
   const safeSearch = sanitizeApplicationSearch(search)
   if (safeSearch) {
     const pattern = `%${safeSearch}%`
@@ -96,10 +93,9 @@ export async function getApplicationPage({
   return { applications: data as unknown as ApplicationSafe[], total: count ?? 0, page: safePage, pageSize: safePageSize }
 }
 
-export async function getApplicationSummary(): Promise<ApplicationSummary> {
-  const empty = { pending: 0, underReview: 0, needsDocuments: 0, approved: 0, denied: 0, approvedThisMonth: 0 }
+export async function getApplicationSummary(): Promise<ApplicationSummary | null> {
   const { error: accessError } = await requireRoles(APPLICATION_ROLES)
-  if (accessError) return empty
+  if (accessError) return null
 
   const admin = createAdminClient()
   const monthStart = new Date()
@@ -110,9 +106,10 @@ export async function getApplicationSummary(): Promise<ApplicationSummary> {
     admin.from('applications').select('id', { count: 'exact', head: true }).eq('status', 'approved').gte('reviewed_at', monthStart.toISOString()),
     ...statuses.map((status) => admin.from('applications').select('id', { count: 'exact', head: true }).eq('status', status)),
   ])
-  if (approvedThisMonth.error || statusResults.some((result) => result.error)) {
-    console.error('getApplicationSummary:', approvedThisMonth.error ?? statusResults.find((result) => result.error)?.error)
-    return empty
+  const failed = [approvedThisMonth, ...statusResults].find((result) => result.error || result.count == null)
+  if (failed) {
+    console.error('getApplicationSummary:', failed.error ?? 'Missing exact count')
+    return null
   }
 
   const counts = Object.fromEntries(statuses.map((status, index) => [status, statusResults[index].count ?? 0]))
@@ -124,13 +121,6 @@ export async function getApplicationSummary(): Promise<ApplicationSummary> {
     denied: counts.denied,
     approvedThisMonth: approvedThisMonth.count ?? 0,
   }
-}
-
-function applicationDateRangeStart(dateFilter: 'all' | 'this_month' | 'last_30_days') {
-  if (dateFilter === 'all') return null
-  const now = new Date()
-  if (dateFilter === 'this_month') return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString()
-  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - 29)).toISOString()
 }
 
 function sanitizeApplicationSearch(search?: string) {
@@ -200,15 +190,15 @@ export async function updateApplicationStatus(id: string, status: ApplicationSta
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return { error: 'Unauthorized' }
 
-  const updateData: any = {
-    status: parsed.data.status,
-    reviewed_at: new Date().toISOString(),
-    reviewed_by: user.id
-  }
+  const updateData: Record<string, string | null> = { status: parsed.data.status }
 
-  if (parsed.data.status === 'denied' && parsed.data.denialReason) {
-    updateData.denial_reason = parsed.data.denialReason
-  } else if (parsed.data.status !== 'denied') {
+  if (parsed.data.status === 'approved' || parsed.data.status === 'denied') {
+    updateData.reviewed_at = new Date().toISOString()
+    updateData.reviewed_by = user.id
+  }
+  if (parsed.data.status === 'denied') {
+    updateData.denial_reason = parsed.data.denialReason!
+  } else if (parsed.data.status === 'approved') {
     updateData.denial_reason = null
   }
 
@@ -228,12 +218,36 @@ export async function updateApplicationStatus(id: string, status: ApplicationSta
   revalidatePath('/crm/applications')
   revalidatePath(`/crm/applications/${id}`)
   revalidatePath('/crm/dashboard')
-  return { success: true }
+
+  if (parsed.data.status === 'under_review') return { success: true }
+
+  const admin = createAdminClient()
+  const { data: application } = await admin.from('applications')
+    .select('company_legal_name, first_name, email').eq('id', id).maybeSingle()
+  if (!application) return { success: true, warning: 'Status updated, but the applicant email could not be prepared.' }
+
+  const approved = parsed.data.status === 'approved'
+  const safeName = escapeEmailHtml(application.first_name)
+  const safeCompany = escapeEmailHtml(application.company_legal_name)
+  const safeReason = parsed.data.denialReason ? escapeEmailHtml(parsed.data.denialReason) : ''
+  const delivery = await sendApplicationEmail({
+    to: application.email,
+    subject: approved ? 'Your BESH application was approved' : 'Update on your BESH application',
+    html: approved
+      ? `<div style="font-family:Arial,sans-serif;line-height:1.6;color:#171717;max-width:600px;margin:auto"><h1 style="font-size:22px">Application approved</h1><p>Hi ${safeName},</p><p>The fuel card application for ${safeCompany} has been approved.</p><p>Our team will contact you with the next onboarding steps.</p></div>`
+      : `<div style="font-family:Arial,sans-serif;line-height:1.6;color:#171717;max-width:600px;margin:auto"><h1 style="font-size:22px">Application update</h1><p>Hi ${safeName},</p><p>We are unable to approve the fuel card application for ${safeCompany}.</p><p><strong>Reason:</strong> ${safeReason}</p><p>Contact our team if you have questions about this decision.</p></div>`,
+  })
+  await admin.from('activity_logs').insert({
+    entity_type: 'application', entity_id: id, action: `application_${parsed.data.status}`,
+    description: `Application ${parsed.data.status === 'approved' ? 'approved' : 'denied'}`,
+    metadata: { email_sent: delivery.sent }, created_by: user.id,
+  })
+  return delivery.sent ? { success: true } : { success: true, warning: `${delivery.error} The status was updated.` }
 }
 
 export async function reviewApplicationAction(id: string, status: ApplicationStatus, formData: FormData) {
   const denialReason = status === 'denied' ? String(formData.get('denialReason') ?? '').trim() || undefined : undefined
-  await updateApplicationStatus(id, status, denialReason)
+  return updateApplicationStatus(id, status, denialReason)
 }
 
 export async function createApplication(data: ApplicationSubmission) {

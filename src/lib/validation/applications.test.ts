@@ -38,9 +38,14 @@ describe('applicationReviewSchema', () => {
     expect(applicationReviewSchema.safeParse({ id, status: 'denied', denialReason: 'Incomplete credit history.' }).success).toBe(true)
   })
 
-  it('rejects malformed identifiers and non-final statuses', () => {
+  it('rejects malformed identifiers and unsupported statuses', () => {
     expect(applicationReviewSchema.safeParse({ id: 'not-an-id', status: 'approved' }).success).toBe(false)
-    expect(applicationReviewSchema.safeParse({ id, status: 'under_review' }).success).toBe(false)
+    expect(applicationReviewSchema.safeParse({ id, status: 'pending' }).success).toBe(false)
+  })
+
+  it('requires a reason for a denied application', () => {
+    expect(applicationReviewSchema.safeParse({ id, status: 'denied' }).success).toBe(false)
+    expect(applicationReviewSchema.safeParse({ id, status: 'denied', denialReason: 'Unable to verify the business.' }).success).toBe(true)
   })
 })
 

@@ -5,28 +5,22 @@ import Link from 'next/link'
 import { EntityDrawer } from '@/components/crm/ui/EntityDrawer'
 import { StatusBadge } from '@/components/crm/ui/StatusBadge'
 import { ActivityTimeline } from '@/components/crm/ui/ActivityTimeline'
+import { ApplicationWorkflowPanel } from '@/components/crm/ApplicationWorkflowPanel'
+import { ApplicationDocumentsReview } from '@/components/crm/ApplicationDocumentsReview'
+import { getStaffApplicationDocuments } from '@/app/actions/application-documents'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { SheetDescription, SheetTitle } from '@/components/ui/sheet'
-import { Button, buttonVariants } from '@/components/ui/button'
+import { buttonVariants } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Separator } from '@/components/ui/separator'
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from '@/components/ui/alert-dialog'
 import { format } from 'date-fns'
+import type { ApplicationStatus } from '@/types/database.types'
+import { LoaderCircle } from 'lucide-react'
 
 interface Application {
   id: string
   company_legal_name: string
-  status: string
+  status: ApplicationStatus
   created_at: string
   [key: string]: any
 }
@@ -50,21 +44,36 @@ function Field({ label, value }: { label: string; value?: string | number | null
 
 export function ApplicationDrawer({ application, isOpen, onClose }: ApplicationDrawerProps) {
   const [visibleApplication, setVisibleApplication] = useState<Application | null>(application)
+  const [visibleStatus, setVisibleStatus] = useState<ApplicationStatus>(application?.status ?? 'pending')
+  const [documentRequests, setDocumentRequests] = useState<Awaited<ReturnType<typeof getStaffApplicationDocuments>> | null>(null)
 
   useEffect(() => {
     if (application) {
       // Preserve drawer content while its close animation finishes.
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setVisibleApplication(application)
+      setVisibleStatus(application.status)
     }
   }, [application])
+
+  useEffect(() => {
+    if (!isOpen || !application) return
+    let cancelled = false
+    // The drawer is reused between rows, so clear the previous application's documents before loading.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setDocumentRequests(null)
+    void getStaffApplicationDocuments(application.id).then((requests) => {
+      if (!cancelled) setDocumentRequests(requests)
+    })
+    return () => { cancelled = true }
+  }, [application, isOpen])
 
   const activeApplication = application ?? visibleApplication
 
   if (!activeApplication) return null
 
   return (
-    <Tabs defaultValue="Overview" className="w-full">
+    <Tabs key={`${activeApplication.id}-${isOpen ? 'open' : 'closed'}`} defaultValue="Overview" className="w-full">
       <EntityDrawer 
         isOpen={isOpen} 
         onClose={onClose} 
@@ -78,8 +87,8 @@ export function ApplicationDrawer({ application, isOpen, onClose }: ApplicationD
                 </SheetDescription>
               </div>
               <StatusBadge
-                status={activeApplication.status === 'approved' ? 'success' : activeApplication.status === 'denied' ? 'danger' : activeApplication.status === 'under_review' ? 'info' : 'pending'}
-                label={activeApplication.status.split('_').map((part: string) => part.charAt(0).toUpperCase() + part.slice(1)).join(' ')}
+                status={visibleStatus === 'approved' ? 'success' : visibleStatus === 'denied' ? 'danger' : visibleStatus === 'under_review' ? 'info' : 'pending'}
+                label={visibleStatus.split('_').map((part: string) => part.charAt(0).toUpperCase() + part.slice(1)).join(' ')}
               />
             </div>
             
@@ -97,45 +106,13 @@ export function ApplicationDrawer({ application, isOpen, onClose }: ApplicationD
           </div>
         }
         footerContent={
-          <>
-            <Link href={`/crm/applications/${activeApplication.id}`} className={buttonVariants({ variant: 'outline', className: 'shrink-0' })}>
-              Open full page
-            </Link>
-            <Button variant="outline" className="shrink-0">Request Documents</Button>
-            <AlertDialog>
-              <AlertDialogTrigger render={<button type="button" className={buttonVariants({ variant: 'destructive' })} />}>Reject</AlertDialogTrigger>
-              <AlertDialogContent>
-                <AlertDialogHeader>
-                  <AlertDialogTitle>Reject application?</AlertDialogTitle>
-                  <AlertDialogDescription>
-                    This marks the application as denied. You can still review it later from the application record.
-                  </AlertDialogDescription>
-                </AlertDialogHeader>
-                <AlertDialogFooter>
-                  <AlertDialogCancel>Cancel</AlertDialogCancel>
-                  <AlertDialogAction>Reject</AlertDialogAction>
-                </AlertDialogFooter>
-              </AlertDialogContent>
-            </AlertDialog>
-            <AlertDialog>
-              <AlertDialogTrigger render={<button type="button" className={buttonVariants()} />}>Approve</AlertDialogTrigger>
-              <AlertDialogContent>
-                <AlertDialogHeader>
-                  <AlertDialogTitle>Approve application?</AlertDialogTitle>
-                  <AlertDialogDescription>
-                    This will move the fleet into the customer onboarding queue.
-                  </AlertDialogDescription>
-                </AlertDialogHeader>
-                <AlertDialogFooter>
-                  <AlertDialogCancel>Cancel</AlertDialogCancel>
-                  <AlertDialogAction>Approve</AlertDialogAction>
-                </AlertDialogFooter>
-              </AlertDialogContent>
-            </AlertDialog>
-          </>
+          <Link href={`/crm/applications/${activeApplication.id}`} className={buttonVariants({ variant: 'outline', className: 'shrink-0' })}>
+            Open full application
+          </Link>
         }
       >
         <TabsContent value="Overview" className="mt-0 space-y-4 border-0 outline-none">
+          <ApplicationWorkflowPanel applicationId={activeApplication.id} status={visibleStatus} onStatusChange={setVisibleStatus} />
           <div className="grid grid-cols-2 gap-3">
             <Card className="rounded-lg py-0">
               <CardContent className="p-4">
@@ -160,7 +137,7 @@ export function ApplicationDrawer({ application, isOpen, onClose }: ApplicationD
               <Field label="Title" value={activeApplication.title} />
               <Field label="Email" value={activeApplication.email} />
               <Field label="Phone" value={activeApplication.business_phone} />
-              <Field label="Status" value={activeApplication.status} />
+              <Field label="Status" value={visibleStatus.split('_').join(' ')} />
               <Field label="Submitted" value={format(new Date(activeApplication.created_at), 'MMM d, yyyy')} />
             </CardContent>
           </Card>
@@ -187,11 +164,13 @@ export function ApplicationDrawer({ application, isOpen, onClose }: ApplicationD
         </TabsContent>
 
         <TabsContent value="Documents" className="mt-0 border-0 outline-none">
-          <Card className="rounded-lg">
-            <CardContent className="p-6 text-sm text-muted-foreground">
-              No supporting documents have been attached yet.
-            </CardContent>
-          </Card>
+          {documentRequests === null ? (
+            <div className="flex min-h-32 items-center justify-center gap-2 text-sm text-muted-foreground">
+              <LoaderCircle className="size-4 animate-spin" />Loading documents…
+            </div>
+          ) : (
+            <ApplicationDocumentsReview requests={documentRequests} readOnly={visibleStatus === 'approved' || visibleStatus === 'denied'} />
+          )}
         </TabsContent>
 
         <TabsContent value="Notes" className="mt-0 border-0 outline-none">
@@ -206,7 +185,12 @@ export function ApplicationDrawer({ application, isOpen, onClose }: ApplicationD
           <ActivityTimeline
             events={[
               { id: '1', title: 'Application Submitted', date: new Date(activeApplication.created_at).toLocaleDateString() },
-              { id: '2', title: 'Under Review', date: 'Pending', description: 'Assigned to underwriting team.' }
+              ...(visibleStatus === 'pending' ? [] : [{
+                id: '2',
+                title: visibleStatus.split('_').map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(' '),
+                date: activeApplication.reviewed_at ? new Date(activeApplication.reviewed_at).toLocaleDateString() : 'Current status',
+                description: visibleStatus === 'needs_documents' ? 'Additional documents were requested from the applicant.' : 'Application workflow updated.',
+              }]),
             ]}
           />
         </TabsContent>

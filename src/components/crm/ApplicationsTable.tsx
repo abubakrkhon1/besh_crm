@@ -21,28 +21,23 @@ import { Input } from '@/components/ui/input'
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { cn } from '@/lib/utils'
 
-type DateFilter = 'all' | 'this_month' | 'last_30_days'
-
-export function ApplicationsTable({ applications, total, page, pageSize, summary, initialSearch, initialStatus, initialDateFilter }: {
+export function ApplicationsTable({ applications, total, page, pageSize, summary, initialSearch, initialStatus }: {
   applications: ApplicationSafe[]
   total: number
   page: number
   pageSize: number
-  summary: ApplicationSummary
+  summary: ApplicationSummary | null
   initialSearch: string
   initialStatus: string
-  initialDateFilter: DateFilter
 }) {
   const router = useRouter()
   const searchParams = useSearchParams()
   const [selectedApp, setSelectedApp] = useState<ApplicationSafe | null>(null)
   const [search, setSearch] = useState(initialSearch)
   const [statusFilter, setStatusFilter] = useState(initialStatus)
-  const [dateFilter, setDateFilter] = useState<DateFilter>(initialDateFilter)
   const counts = summary
-  const approvedThisMonth = summary.approvedThisMonth
-  const decisions = counts.approved + counts.denied
-  const approvalRate = decisions ? Math.round(counts.approved / decisions * 100) : 0
+  const decisions = counts ? counts.approved + counts.denied : 0
+  const approvalRate = counts && decisions ? Math.round(counts.approved / decisions * 100) : 0
 
   const filteredApplications = applications
 
@@ -87,11 +82,11 @@ export function ApplicationsTable({ applications, total, page, pageSize, summary
   }
 
   const clearFilters = () => {
-    setSearch(''); setStatusFilter('all'); setDateFilter('all')
-    updateParams({ q: null, status: null, date: null })
+    setSearch(''); setStatusFilter('all')
+    updateParams({ q: null, status: null })
   }
-  const hasFilters = search || statusFilter !== 'all' || dateFilter !== 'all'
-  const applicationTotal = counts.pending + counts.underReview + counts.needsDocuments + counts.approved + counts.denied
+  const hasFilters = search || statusFilter !== 'all'
+  const applicationTotal = counts ? counts.pending + counts.underReview + counts.needsDocuments + counts.approved + counts.denied : 0
   const exportParams = new URLSearchParams(searchParams)
   exportParams.delete('page')
   exportParams.delete('pageSize')
@@ -105,7 +100,7 @@ export function ApplicationsTable({ applications, total, page, pageSize, summary
           <p className="mt-0.5 text-[13px] text-muted-foreground">Review incoming fleet requests, documents, and underwriting decisions.</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Button render={<a href={exportHref} />} variant="outline" size="sm" aria-disabled={!total} className={!total ? 'pointer-events-none opacity-50' : undefined}>
+          <Button nativeButton={false} render={<a href={exportHref} />} variant="outline" size="sm" aria-disabled={!total} className={!total ? 'pointer-events-none opacity-50' : undefined}>
             <Download data-icon="inline-start" />Export filtered
           </Button>
           <Button variant="outline" size="sm" onClick={() => router.refresh()}>
@@ -118,7 +113,7 @@ export function ApplicationsTable({ applications, total, page, pageSize, summary
       <div className="grid min-w-0 gap-4 xl:grid-cols-[minmax(0,1fr)_13.25rem]">
         <main className="flex min-w-0 flex-col gap-4">
           {/* Metric cards */}
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          {counts ? <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
             <ApplicationMetricCard
               title="Pending Applications"
               value={counts.pending}
@@ -128,7 +123,7 @@ export function ApplicationsTable({ applications, total, page, pageSize, summary
             />
             <ApplicationMetricCard
               title="Approved This Month"
-              value={approvedThisMonth}
+              value={counts.approvedThisMonth}
               description="Based on review date"
               icon={<CheckCircle2 className="size-5" />}
               iconClass="text-status-success-foreground"
@@ -147,7 +142,7 @@ export function ApplicationsTable({ applications, total, page, pageSize, summary
               icon={<CircleGauge className="size-5" />}
               iconClass="text-status-process-foreground"
             />
-          </div>
+          </div> : <p role="status">Application totals are temporarily unavailable.</p>}
 
           {/* Table card */}
           <Card className="overflow-hidden py-0">
@@ -175,11 +170,6 @@ export function ApplicationsTable({ applications, total, page, pageSize, summary
                     <NativeSelectOption value="needs_documents">Needs documents</NativeSelectOption>
                     <NativeSelectOption value="approved">Approved</NativeSelectOption>
                     <NativeSelectOption value="denied">Denied</NativeSelectOption>
-                  </FilterSelect>
-                  <FilterSelect label="Date" value={dateFilter} onChange={(v) => { setDateFilter(v as DateFilter); updateParams({ date: v }) }}>
-                    <NativeSelectOption value="all">All time</NativeSelectOption>
-                    <NativeSelectOption value="this_month">This month</NativeSelectOption>
-                    <NativeSelectOption value="last_30_days">Last 30 days</NativeSelectOption>
                   </FilterSelect>
                   {hasFilters && (
                     <button
@@ -212,19 +202,25 @@ export function ApplicationsTable({ applications, total, page, pageSize, summary
         {/* Sidebar */}
         <aside className="flex min-w-0 flex-col gap-4">
           {/* Application Pipeline */}
-          <Card>
+          {counts && <Card>
             <CardHeader className="pb-2">
               <CardTitle className="text-sm font-semibold">Application Pipeline</CardTitle>
             </CardHeader>
             <CardContent>
-              <ApplicationPipelineChart counts={{ pending: counts.pending, approved: counts.approved, denied: counts.denied }} />
+              <ApplicationPipelineChart counts={{
+                pending: counts.pending,
+                underReview: counts.underReview,
+                approved: counts.approved,
+                needsDocuments: counts.needsDocuments,
+                denied: counts.denied,
+              }} />
               <div className="mt-2 flex flex-col gap-2">
                 {[
                   { label: 'Pending', count: counts.pending, pct: applicationTotal ? Math.round(counts.pending / applicationTotal * 100) : 0, color: 'bg-[#f97316]' },
                   { label: 'Under Review', count: counts.underReview, pct: applicationTotal ? Math.round(counts.underReview / applicationTotal * 100) : 0, color: 'bg-[#2563eb]' },
-                  { label: 'Approved', count: counts.approved, pct: decisions ? Math.round(counts.approved / decisions * 100) : 0, color: 'bg-[#14b8a6]' },
+                  { label: 'Approved', count: counts.approved, pct: applicationTotal ? Math.round(counts.approved / applicationTotal * 100) : 0, color: 'bg-[#14b8a6]' },
                   { label: 'Needs Docs', count: counts.needsDocuments, pct: applicationTotal ? Math.round(counts.needsDocuments / applicationTotal * 100) : 0, color: 'bg-[#a855f7]' },
-                  { label: 'Rejected', count: counts.denied, pct: decisions ? Math.round(counts.denied / decisions * 100) : 0, color: 'bg-destructive' },
+                  { label: 'Rejected', count: counts.denied, pct: applicationTotal ? Math.round(counts.denied / applicationTotal * 100) : 0, color: 'bg-destructive' },
                 ].map(({ label, count, pct, color }) => (
                   <div key={label} className="flex items-center gap-2 text-xs">
                     <span className={cn('size-2 rounded-full shrink-0', color)} />
@@ -234,7 +230,7 @@ export function ApplicationsTable({ applications, total, page, pageSize, summary
                 ))}
               </div>
             </CardContent>
-          </Card>
+          </Card>}
 
           {/* Recent Activity */}
           <Card>

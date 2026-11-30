@@ -23,7 +23,7 @@ export function DriverActivationForm({ token, mobileAppUrl }: { token: string; m
           <AlertTitle>Account activated</AlertTitle>
           <AlertDescription>Your driver account is ready. Sign in to BESH Mobile with the email that received the invitation.</AlertDescription>
         </Alert>
-        {mobileAppUrl && <Button render={<a href={mobileAppUrl} />}>Open BESH Mobile</Button>}
+        {mobileAppUrl && <Button nativeButton={false} render={<a href={mobileAppUrl} />}>Open BESH Mobile</Button>}
       </div>
     )
   }

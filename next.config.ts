@@ -25,6 +25,7 @@ const securityHeaders = [
 ]
 
 const nextConfig: NextConfig = {
+  outputFileTracingIncludes: { '/api/reports/billing': ['./src/lib/reports/billing/invoice-background.png'] },
   poweredByHeader: false,
   experimental: {
     agentUpgrade: 'security',

@@ -1,27 +1,16 @@
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { ArrowLeft, Building2, CalendarDays, CheckCircle2, Clock3, FileCheck, Mail, Phone, TrendingUp, Truck, UserRound } from 'lucide-react'
-import { getApplication, reviewApplicationAction } from '@/app/actions/applications'
+import { getApplication } from '@/app/actions/applications'
+import { ApplicationWorkflowActions, ApplicationWorkflowPanel } from '@/components/crm/ApplicationWorkflowPanel'
 import { StatusBadge } from '@/components/crm/ui/StatusBadge'
 import { Badge } from '@/components/ui/badge'
 import { buttonVariants } from '@/components/ui/button'
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from '@/components/ui/alert-dialog'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Separator } from '@/components/ui/separator'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { LocalDateTime } from '@/components/ui/local-date-time'
 import type { ApplicationForReview } from '@/lib/application-access'
-import { RequestDocumentsDialog } from '@/components/crm/RequestDocumentsDialog'
 import { ApplicationDocumentsReview } from '@/components/crm/ApplicationDocumentsReview'
 import { getStaffApplicationDocuments } from '@/app/actions/application-documents'
 import { format } from 'date-fns'
@@ -31,12 +20,9 @@ export default async function ApplicationDetailPage({ params }: { params: Promis
   const [application, documentRequests] = await Promise.all([getApplication(id), getStaffApplicationDocuments(id)])
 
   if (!application) notFound()
-  const approveAction = reviewApplicationAction.bind(null, application.id, 'approved')
-  const rejectAction = reviewApplicationAction.bind(null, application.id, 'denied')
   const applicantName = `${application.first_name} ${application.last_name}`
   const reviewStage = application.status === 'pending' ? 1 : application.status === 'needs_documents' ? 2 : application.status === 'under_review' ? 3 : 5
   const reviewLabel = application.status.split('_').map((part) => part[0].toUpperCase() + part.slice(1)).join(' ')
-  const isCompleted = application.status === 'approved' || application.status === 'denied'
 
   return (
     <div className="animate-fade-in pb-10 font-[family-name:var(--font-inter)]">
@@ -65,36 +51,13 @@ export default async function ApplicationDetailPage({ params }: { params: Promis
               </div>
               <div className="text-right"><p className="text-[13px] font-medium text-muted-foreground">Stage {reviewStage} of 5</p><p className="text-[11px] text-muted-foreground">{reviewLabel}</p></div>
             </div>
-            <RequestDocumentsDialog applicationId={application.id} disabled={isCompleted} />
-            <AlertDialog>
-              <AlertDialogTrigger render={<button type="button" disabled={isCompleted} className={buttonVariants({ variant: 'ghost', className: 'h-11 px-5 text-sm text-destructive hover:bg-destructive/10 hover:text-destructive' })} />}>Reject</AlertDialogTrigger>
-              <AlertDialogContent>
-                <AlertDialogHeader>
-                  <AlertDialogTitle>Reject application?</AlertDialogTitle>
-                  <AlertDialogDescription>
-                    This marks the application as denied. You can still review it later from the application record.
-                  </AlertDialogDescription>
-                </AlertDialogHeader>
-                <form action={rejectAction}>
-                  <label className="mb-4 block text-sm font-medium">Reason (optional)<textarea name="denialReason" className="mt-2 min-h-20 w-full rounded-md border bg-background p-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring" /></label>
-                  <AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><AlertDialogAction type="submit" className="bg-destructive text-destructive-foreground hover:bg-destructive/90">Reject</AlertDialogAction></AlertDialogFooter>
-                </form>
-              </AlertDialogContent>
-            </AlertDialog>
-            <AlertDialog>
-              <AlertDialogTrigger render={<button type="button" disabled={isCompleted} className={buttonVariants({ className: 'h-11 px-5 text-sm' })} />}><CheckCircle2 data-icon="inline-start" />Approve</AlertDialogTrigger>
-              <AlertDialogContent>
-                <AlertDialogHeader>
-                  <AlertDialogTitle>Approve application?</AlertDialogTitle>
-                  <AlertDialogDescription>
-                    This will move the fleet into the customer onboarding queue.
-                  </AlertDialogDescription>
-                </AlertDialogHeader>
-                <form action={approveAction}><AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><AlertDialogAction type="submit">Approve</AlertDialogAction></AlertDialogFooter></form>
-              </AlertDialogContent>
-            </AlertDialog>
+            <ApplicationWorkflowActions applicationId={application.id} status={application.status} />
           </div>
         </div>
+      </div>
+
+      <div className="mb-5">
+        <ApplicationWorkflowPanel applicationId={application.id} status={application.status} showActions={false} />
       </div>
 
       <div className="mb-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -202,7 +165,7 @@ export default async function ApplicationDetailPage({ params }: { params: Promis
         </TabsContent>
 
         <TabsContent value="documents" className="mt-0">
-          <ApplicationDocumentsReview requests={documentRequests} />
+          <ApplicationDocumentsReview requests={documentRequests} readOnly={application.status === 'approved' || application.status === 'denied'} />
         </TabsContent>
 
         <TabsContent value="review" className="mt-0 grid gap-6 xl:grid-cols-2">

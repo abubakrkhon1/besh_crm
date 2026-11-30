@@ -1,7 +1,7 @@
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { ArrowLeft } from 'lucide-react'
-import { FuelCardLimitsDialog, FuelCardStatusControl, ReplaceFuelCardDialog } from '@/components/crm/FuelCardManagementControls'
+import { FuelCardLimitsDialog, FuelCardStatusControl } from '@/components/crm/FuelCardManagementControls'
 import { Badge } from '@/components/ui/badge'
 import { buttonVariants } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -27,7 +27,7 @@ export default async function PortalFuelCardPage({ params }: { params: Promise<{
       <div><Link href="/portal/fuel-cards" className={cn(buttonVariants({ variant: 'ghost', size: 'sm' }), '-ml-3')}><ArrowLeft data-icon="inline-start" />Fuel Cards</Link></div>
       <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div><h2 className="text-2xl font-semibold tracking-tight">Card ending {card.card_last4 ?? '—'}</h2><p className="mt-1 text-sm text-muted-foreground">{card.driver_name ?? 'Unassigned'}{card.unit_number ? ` · Unit ${card.unit_number}` : ''}</p></div>
-        <div className="flex flex-wrap gap-2"><FuelCardStatusControl cardId={card.id} status={card.status} /><ReplaceFuelCardDialog cardId={card.id} cardLast4={card.card_last4} /><FuelCardLimitsDialog cardId={card.id} current={{ dailyAmount: numberOrNull(card.daily_limit), weeklyAmount: numberOrNull(card.weekly_limit), monthlyAmount: numberOrNull(card.monthly_limit), dailyTransactions: numberOrNull(card.daily_transaction_limit), weeklyTransactions: numberOrNull(card.weekly_transaction_limit), monthlyTransactions: numberOrNull(card.monthly_transaction_limit) }} /></div>
+        <div className="flex flex-wrap gap-2"><FuelCardStatusControl cardId={card.id} status={card.status} /><FuelCardLimitsDialog cardId={card.id} current={{ dailyAmount: numberOrNull(card.daily_limit), weeklyAmount: numberOrNull(card.weekly_limit), monthlyAmount: numberOrNull(card.monthly_limit), dailyTransactions: numberOrNull(card.daily_transaction_limit), weeklyTransactions: numberOrNull(card.weekly_transaction_limit), monthlyTransactions: numberOrNull(card.monthly_transaction_limit) }} /></div>
       </div>
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <DetailCard label="Status" value={<Badge variant={card.status.toUpperCase() === 'ACTIVE' ? 'default' : 'secondary'}>{card.status}</Badge>} />

@@ -19,6 +19,21 @@ function query<T>(result: { data: T; error: null }) {
 describe('mobile bootstrap tenant boundary', () => {
   beforeEach(() => vi.clearAllMocks())
 
+  it('requires an active driver profile before loading mobile data', async () => {
+    const profile = query({ data: null, error: null })
+    const admin = {
+      auth: { getUser: vi.fn(async () => ({ data: { user: { id: 'auth-a' } }, error: null })) },
+      from: vi.fn(() => profile),
+    }
+    mocks.createAdminClient.mockReturnValue(admin)
+    const response = await GET(new Request('https://crm.example/api/mobile/bootstrap?south=30&west=-88&north=31&east=-87', {
+      headers: { authorization: 'Bearer valid-token' },
+    }))
+    expect(response.status).toBe(403)
+    expect(admin.from.mock.calls).toEqual([['profiles']])
+    expect(profile.eq.mock.calls).toEqual([['auth_user_id', 'auth-a'], ['role', 'driver'], ['is_active', true]])
+  })
+
   it('requires both driver and customer ownership for cards and transactions', async () => {
     const driver = {
       id: 'driver-a', customer_id: 'customer-a', first_name: 'A', last_name: 'Driver',
@@ -33,6 +48,7 @@ describe('mobile bootstrap tenant boundary', () => {
     const admin = {
       auth: { getUser: vi.fn(async () => ({ data: { user: { id: 'auth-a' } }, error: null })) },
       from: vi.fn((table: string) => {
+        if (table === 'profiles') return query({ data: { id: 'profile-a' }, error: null })
         if (table === 'drivers') return driverQuery
         if (table === 'fuel_cards') return cardQuery
         if (table === 'fuel_transactions') return transactionQuery
@@ -76,6 +92,7 @@ describe('mobile bootstrap tenant boundary', () => {
     const admin = {
       auth: { getUser: vi.fn(async () => ({ data: { user: { id: 'auth-a' } }, error: null })) },
       from: vi.fn((table: string) => {
+        if (table === 'profiles') return query({ data: { id: 'profile-a' }, error: null })
         if (table === 'drivers') return driverQuery
         throw new Error(`Inactive customer must not query ${table}`)
       }),
@@ -87,7 +104,7 @@ describe('mobile bootstrap tenant boundary', () => {
     }))
 
     expect(response.status).toBe(403)
-    expect(admin.from).toHaveBeenCalledTimes(1)
+    expect(admin.from).toHaveBeenCalledTimes(2)
     await expect(response.json()).resolves.toEqual({ ok: false, error: 'Customer account access is not active.' })
   })
 
@@ -104,6 +121,7 @@ describe('mobile bootstrap tenant boundary', () => {
     const admin = {
       auth: { getUser: vi.fn(async () => ({ data: { user: { id: 'auth-a' } }, error: null })) },
       from: vi.fn((table: string) => {
+        if (table === 'profiles') return query({ data: { id: 'profile-a' }, error: null })
         if (table === 'drivers') return driverQuery
         throw new Error(`Missing customer must not query ${table}`)
       }),
@@ -115,6 +133,6 @@ describe('mobile bootstrap tenant boundary', () => {
     }))
 
     expect(response.status).toBe(403)
-    expect(admin.from).toHaveBeenCalledTimes(1)
+    expect(admin.from).toHaveBeenCalledTimes(2)
   })
 })

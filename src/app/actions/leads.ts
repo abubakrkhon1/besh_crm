@@ -180,6 +180,25 @@ export async function getLeads(
   return data as unknown as LeadWithRepresentative[]
 }
 
+export async function getLeadById(id: string): Promise<LeadWithRepresentative | null> {
+  const { error, profile } = await requireRoles(CRM_ROLES)
+  if (error || !profile || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)) return null
+
+  let query = (await createClient())
+    .from('leads')
+    .select('*, representative:profiles!leads_assigned_to_profile_id_fkey(id, full_name, email)')
+    .eq('id', id)
+
+  if (profile.role === 'sales_agent') query = query.eq('assigned_to_profile_id', profile.id)
+
+  const { data, error: queryError } = await query.maybeSingle()
+  if (queryError) {
+    console.error('getLeadById:', queryError)
+    return null
+  }
+  return data as unknown as LeadWithRepresentative | null
+}
+
 export async function getSalesAgents(): Promise<Profile[]> {
   const { profile, error } = await requireRoles(['owner', 'admin', 'general_manager', 'sales_manager'])
   if (error || !profile) return []

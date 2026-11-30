@@ -100,23 +100,13 @@ export async function GET(request: NextRequest) {
 
 function applyFilters(query: any, params: URLSearchParams) {
   const status = validValue(params.get('status'), ['pending', 'under_review', 'needs_documents', 'approved', 'denied'] as const)
-  const dateFilter = validValue(params.get('date'), ['this_month', 'last_30_days'] as const)
   const search = sanitizeSearch(params.get('q'))
   if (status) query = query.eq('status', status)
-  const rangeStart = dateRangeStart(dateFilter)
-  if (rangeStart) query = query.gte('created_at', rangeStart)
   if (search) {
     const pattern = `%${search}%`
     query = query.or(`company_legal_name.ilike.${pattern},doing_business_as.ilike.${pattern},first_name.ilike.${pattern},last_name.ilike.${pattern},email.ilike.${pattern}`)
   }
   return query
-}
-
-function dateRangeStart(filter: 'this_month' | 'last_30_days' | null) {
-  if (!filter) return null
-  const now = new Date()
-  if (filter === 'this_month') return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString()
-  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - 29)).toISOString()
 }
 
 function sanitizeSearch(value: string | null) {

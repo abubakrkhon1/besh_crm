@@ -84,7 +84,7 @@ async function GeneralManagerDashboard({
 
       <div className="grid gap-4 xl:grid-cols-2">
         <RecentLeadsCard leads={leads} />
-        <RecentTransactionsCard transactions={stats?.recent_transactions ?? []} />
+        <RecentTransactionsCard transactions={stats?.recent_transactions ?? []} from={range.from} to={range.to} />
       </div>
     </div>
   )
@@ -172,8 +172,16 @@ function RecentLeadsCard({ leads }: { leads: Awaited<ReturnType<typeof getLeads>
             <TableRow><TableHead className="pl-5">Company</TableHead><TableHead>Contact</TableHead><TableHead>Status</TableHead><TableHead className="pr-5 text-right">Received</TableHead></TableRow>
           </TableHeader>}
           rows={leads.map((lead) => (
-            <TableRow key={lead.id}>
-              <TableCell className="max-w-40 truncate pl-5 font-semibold">{lead.company_name ?? '—'}</TableCell>
+            <TableRow key={lead.id} className="relative cursor-pointer">
+              <TableCell className="max-w-40 truncate pl-5 font-semibold">
+                <Link
+                  href={`/crm/leads?lead=${lead.id}`}
+                  aria-label={`View ${lead.company_name ?? `${lead.contact_first_name} ${lead.contact_last_name}`} in leads`}
+                  className="after:absolute after:inset-0 after:content-[''] focus-visible:outline-none"
+                >
+                  {lead.company_name ?? '—'}
+                </Link>
+              </TableCell>
               <TableCell className="max-w-36 truncate text-muted-foreground">{lead.contact_first_name} {lead.contact_last_name}</TableCell>
               <TableCell><Badge variant="outline" className={leadStatusBadgeStyles[lead.status] ?? 'bg-muted text-muted-foreground'}>{formatLeadStatus(lead.status)}</Badge></TableCell>
               <TableCell className="pr-5 text-right text-muted-foreground"><LocalDateTime value={lead.created_at} variant="date" /></TableCell>
@@ -201,7 +209,7 @@ type RecentDashboardTransaction = {
   fuel_card: { card_last4: string | null } | null
 }
 
-function RecentTransactionsCard({ transactions }: { transactions: RecentDashboardTransaction[] }) {
+function RecentTransactionsCard({ transactions, from, to }: { transactions: RecentDashboardTransaction[]; from: string; to: string }) {
   return (
     <Card className="shadow-sm">
       <CardHeader>
@@ -216,8 +224,16 @@ function RecentTransactionsCard({ transactions }: { transactions: RecentDashboar
             <TableRow><TableHead className="pl-5">Date</TableHead><TableHead>Location</TableHead><TableHead>Card</TableHead><TableHead>Gallons</TableHead><TableHead className="pr-5 text-right">Amount</TableHead></TableRow>
           </TableHeader>}
           rows={transactions.map((transaction) => (
-            <TableRow key={transaction.id}>
-              <TableCell className="pl-5 text-muted-foreground"><LocalDateTime value={transaction.transaction_date} variant="date" /></TableCell>
+            <TableRow key={transaction.id} className="relative cursor-pointer">
+              <TableCell className="pl-5 text-muted-foreground">
+                <Link
+                  href={`/crm/transactions?${new URLSearchParams({ from, to, q: transaction.merchant_name ?? transaction.fuel_card?.card_last4 ?? '' })}`}
+                  aria-label={`View transaction at ${transaction.merchant_name ?? 'unknown merchant'}`}
+                  className="after:absolute after:inset-0 after:content-[''] focus-visible:outline-none"
+                >
+                  <LocalDateTime value={transaction.transaction_date} variant="date" />
+                </Link>
+              </TableCell>
               <TableCell className="max-w-44 truncate font-semibold" title={transaction.merchant_name ?? undefined}>{formatMerchantName(transaction.merchant_name ?? 'Unknown')}</TableCell>
               <TableCell className="font-mono text-muted-foreground">{transaction.fuel_card?.card_last4 ? `•••• ${transaction.fuel_card.card_last4}` : '—'}</TableCell>
               <TableCell className="tabular-nums">{formatGallons(transaction.gallons)}</TableCell>
@@ -550,8 +566,16 @@ function SalesManagerAttentionQueue({ leads }: { leads: LeadWithRepresentative[]
             <TableRow><TableHead className="pl-5">Company</TableHead><TableHead>Contact</TableHead><TableHead>Attention</TableHead><TableHead>Sales agent</TableHead><TableHead className="pr-5 text-right">Last activity</TableHead></TableRow>
           </TableHeader>}
           rows={leads.map((lead) => (
-            <TableRow key={lead.id}>
-              <TableCell className="max-w-36 truncate pl-5 font-semibold">{lead.company_name ?? '—'}</TableCell>
+            <TableRow key={lead.id} className="relative cursor-pointer">
+              <TableCell className="max-w-36 truncate pl-5 font-semibold">
+                <Link
+                  href={`/crm/leads?lead=${lead.id}`}
+                  aria-label={`View ${lead.company_name ?? `${lead.contact_first_name} ${lead.contact_last_name}`} in leads`}
+                  className="after:absolute after:inset-0 after:content-[''] focus-visible:outline-none"
+                >
+                  {lead.company_name ?? '—'}
+                </Link>
+              </TableCell>
               <TableCell className="max-w-32 truncate text-muted-foreground">{lead.contact_first_name} {lead.contact_last_name}</TableCell>
               <TableCell><LeadAttentionBadge lead={lead} /></TableCell>
               <TableCell className="max-w-28 truncate text-muted-foreground">{lead.representative?.full_name ?? 'Unassigned'}</TableCell>

@@ -17,8 +17,8 @@ const operationsNavigation: NavigationItem[] = [
   { name: 'Customers', href: '/crm/customers', icon: Users },
   { name: 'Fuel Cards', href: '/crm/fuel-cards', icon: CreditCard },
   { name: 'Transactions', href: '/crm/transactions', icon: ReceiptText },
-  { name: 'Reports', href: '#', icon: BarChart, disabled: true },
-  { name: 'Settings', href: '#', icon: Settings },
+  { name: 'Reports', href: '/crm/reports', icon: BarChart },
+  { name: 'Settings', href: '/crm/settings', icon: Settings },
 ]
 
 const salesManagerNavigation: NavigationItem[] = [
@@ -26,11 +26,13 @@ const salesManagerNavigation: NavigationItem[] = [
   { name: 'Leads', href: '/crm/leads', icon: Contact },
   { name: 'Applications', href: '/crm/applications', icon: FileText },
   { name: 'Sales Agents', href: '/crm/sales-agents', icon: Users },
+  { name: 'Settings', href: '/crm/settings', icon: Settings },
 ]
 
 const salesRepresentativeNavigation: NavigationItem[] = [
   { name: 'Dashboard', href: '/crm/dashboard', icon: LayoutDashboard },
   { name: 'My Leads', href: '/crm/leads', icon: Contact },
+  { name: 'Settings', href: '/crm/settings', icon: Settings },
 ]
 
 export function Sidebar({ profile }: { profile: Profile }) {

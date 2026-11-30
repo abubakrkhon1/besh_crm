@@ -13,6 +13,7 @@ import { CustomerSpendTrend } from "@/components/crm/EntityOverviewCharts"
 import { DriverMobileInvitationDialog } from "@/components/crm/DriverMobileInvitationDialog"
 import { CustomerPortalAccessDialog } from "@/components/crm/CustomerPortalAccessDialog"
 import { EditCustomerDialog } from "@/components/crm/EditCustomerDialog"
+import { CustomerContactDetailsDialog, CustomerCreditDetailsDialog, CustomerSyncHistoryDialog, type CustomerSyncEvent } from "@/components/crm/CustomerDetailDialogs"
 import { TablePagination } from "@/components/crm/ui/TablePagination"
 import { getTablePageSize } from "@/components/crm/ui/table-page-sizes"
 import { LocalDateTime } from "@/components/ui/local-date-time"
@@ -61,7 +62,7 @@ export default async function CustomerPage({
   spendStart.setHours(0, 0, 0, 0)
   spendStart.setDate(spendStart.getDate() - 30)
 
-  const [profile, customerResult, portalAdminResult, recentTransactionResult, transactionCountResult, dailySpendResult] = await Promise.all([
+  const [profile, customerResult, portalAdminResult, recentTransactionResult, transactionCountResult, dailySpendResult, recentCardSyncResult, recentTransactionSyncResult] = await Promise.all([
     getCurrentProfile(),
     db.from("customers")
       .select("id,company_name,contact_name,email,phone,status,current_balance,monthly_spend,lifetime_spend,credit_limit,notes,wex_carrier_id,last_synced_at")
@@ -82,6 +83,8 @@ export default async function CustomerPage({
       .select("id", { count: "exact", head: true })
       .eq("customer_id", id),
     db.rpc("get_customer_daily_spend", { p_customer_id: id, p_start_date: spendStart.toISOString() }),
+    db.from("fuel_cards").select("id,card_last4,last_synced_at").eq("customer_id", id).order("last_synced_at", { ascending: false }).limit(4),
+    db.from("fuel_transactions").select("id,provider_transaction_id,last_synced_at").eq("customer_id", id).order("last_synced_at", { ascending: false }).limit(4),
   ])
   const customer = customerResult.data
 
@@ -104,14 +107,20 @@ export default async function CustomerPage({
     ? <LocalDateTime value={customer.last_synced_at} variant="short" />
     : "Never"
 
-  const contactName = customer.contact_name ?? "John D. Ababu"
-  const contactEmail = customer.email ?? "john.ababu@beshllc.com"
-  const contactPhone = customer.phone ?? "+1 (555) 123-4567"
+  const contactName = customer.contact_name
+  const contactEmail = customer.email
+  const contactPhone = customer.phone
   const contactInitials = contactName
-    .split(/\s+/)
+    ?.split(/\s+/)
     .slice(0, 2)
     .map((w: string) => w[0]?.toUpperCase() ?? "")
-    .join("")
+    .join("") || "CU"
+
+  const syncEvents: CustomerSyncEvent[] = [
+    ...(customer.last_synced_at ? [{ id: `customer-${customer.id}`, label: "Customer profile synchronized", detail: "WEX customer account data", synchronizedAt: customer.last_synced_at }] : []),
+    ...(recentCardSyncResult.data ?? []).filter((card) => card.last_synced_at).map((card) => ({ id: `card-${card.id}`, label: "Fuel card synchronized", detail: card.card_last4 ? `Card ending ${card.card_last4}` : "Fuel card record", synchronizedAt: card.last_synced_at! })),
+    ...(recentTransactionSyncResult.data ?? []).filter((transaction) => transaction.last_synced_at).map((transaction) => ({ id: `transaction-${transaction.id}`, label: "Transaction synchronized", detail: transaction.provider_transaction_id ? `WEX ID ${transaction.provider_transaction_id}` : "Fuel transaction record", synchronizedAt: transaction.last_synced_at! })),
+  ].sort((a, b) => b.synchronizedAt.localeCompare(a.synchronizedAt)).slice(0, 8)
 
   const spendDays = Array.from({ length: 31 }, (_, index) => {
     const date = new Date(spendStart)
@@ -307,9 +316,7 @@ export default async function CustomerPage({
                 <HealthItem icon={<CheckCircle2 className="size-3.5 text-status-success-foreground" />} label="No payment issues" />
                 <HealthItem icon={<CheckCircle2 className="size-3.5 text-status-success-foreground" />} label="Active account" />
               </div>
-              <button className="flex w-full items-center justify-between text-xs font-medium text-primary hover:underline">
-                View full credit details <span>›</span>
-              </button>
+              <CustomerCreditDetailsDialog creditLimit={creditLimit} currentBalance={currentBalance} monthlySpend={monthlySpend} lifetimeSpend={lifetimeSpend} status={status} />
             </CardContent>
           </Card>
 
@@ -327,9 +334,7 @@ export default async function CustomerPage({
                   Synced
                 </Badge>
               </div>
-              <button className="mt-1 flex w-full items-center justify-between text-xs font-medium text-primary hover:underline">
-                View sync history <span>›</span>
-              </button>
+              <div className="mt-1"><CustomerSyncHistoryDialog carrierId={customer.wex_carrier_id} events={syncEvents} /></div>
             </CardContent>
           </Card>
 
@@ -344,23 +349,21 @@ export default async function CustomerPage({
                   {contactInitials}
                 </div>
                 <div className="min-w-0">
-                  <p className="truncate text-sm font-semibold">{contactName}</p>
+                  <p className="truncate text-sm font-semibold">{contactName ?? "Not provided"}</p>
                   <p className="text-xs text-muted-foreground">Account Manager</p>
                 </div>
               </div>
               <div className="space-y-2 border-t pt-2">
                 <div className="flex items-center gap-2 text-xs text-muted-foreground">
                   <Mail className="size-3.5 shrink-0 text-muted-foreground" />
-                  <span className="truncate">{contactEmail}</span>
+                  <span className="truncate">{contactEmail ?? "Not provided"}</span>
                 </div>
                 <div className="flex items-center gap-2 text-xs text-muted-foreground">
                   <Phone className="size-3.5 shrink-0 text-muted-foreground" />
-                  <span>{contactPhone}</span>
+                  <span>{contactPhone ?? "Not provided"}</span>
                 </div>
               </div>
-              <button className="flex w-full items-center justify-between text-xs font-medium text-primary hover:underline">
-                View contact details <span>›</span>
-              </button>
+              <CustomerContactDetailsDialog name={contactName} email={contactEmail} phone={contactPhone} portalAdminEmail={portalAdmin?.email ?? null} />
             </CardContent>
           </Card>
 

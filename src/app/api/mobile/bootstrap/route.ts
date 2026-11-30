@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/admin'
+import { hasActiveDriverProfile } from '../../../../lib/supabase/active-driver'
 
 export const dynamic = 'force-dynamic'
 
@@ -19,6 +20,9 @@ export async function GET(request: Request) {
   const admin = createAdminClient()
   const { data: authData, error: authError } = await admin.auth.getUser(accessToken)
   if (authError || !authData.user) return unauthorized('Session is invalid or expired.')
+  if (!await hasActiveDriverProfile(admin, authData.user.id)) {
+    return NextResponse.json({ ok: false, error: 'Driver mobile access is not active.' }, { status: 403, headers: { 'Cache-Control': 'no-store' } })
+  }
 
   const { data: driver, error: driverError } = await admin.from('drivers')
     .select('id,customer_id,first_name,last_name,display_name,email,phone,license_number,license_state,status,onboarding_status,provider,external_driver_id,last_synced_at,customers(id,company_name,contact_name,status)')

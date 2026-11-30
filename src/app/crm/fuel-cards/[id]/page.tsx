@@ -2,7 +2,7 @@ import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { ArrowLeft, Building2, CheckCircle2, CreditCard, History, Mail, Phone, RefreshCw, ShieldCheck, Truck, UserRound } from 'lucide-react'
 import { CustomerAssignment } from '@/components/crm/CustomerAssignment'
-import { CardSecurityActions, FuelCardLimitsDialog, FuelCardStatusControl, ReplaceFuelCardDialog } from '@/components/crm/FuelCardManagementControls'
+import { CardSecurityActions, FuelCardLimitsDialog, FuelCardStatusControl } from '@/components/crm/FuelCardManagementControls'
 import { FuelCardSyncButton } from '@/components/crm/FuelCardControls'
 import { PaginatedTable } from '@/components/crm/ui/PaginatedTable'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
@@ -78,7 +78,7 @@ export default async function FuelCardPage({ params }: { params: Promise<{ id: s
         </Link>
         <div className="flex flex-wrap items-center gap-2 sm:justify-end">
           {canManageCards && <FuelCardStatusControl cardId={card.id} status={card.status} />}
-          {canManageCards && <ReplaceFuelCardDialog cardId={card.id} cardLast4={card.card_last4} />}
+          {canManageCards && card.provider === 'wex_efs' && <Link href={`/crm/fuel-cards/requests?card=${card.id}`} className={buttonVariants({ variant: 'outline', size: 'lg' })}>Request card changes</Link>}
           {canManageCards && <CardSecurityActions cardId={card.id} />}
           {canManageCards && <FuelCardLimitsDialog cardId={card.id} current={{
             dailyAmount: nullableNumber(card.daily_limit), weeklyAmount: nullableNumber(card.weekly_limit), monthlyAmount: nullableNumber(card.monthly_limit),

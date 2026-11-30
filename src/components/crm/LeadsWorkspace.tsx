@@ -5,7 +5,6 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import { AlertTriangle, BriefcaseBusiness, CalendarClock, CalendarDays, Download, RotateCcw, Search, Target, UserRoundCheck, Users } from 'lucide-react'
 import { Label, Pie, PieChart } from 'recharts'
 import type { LeadWithRepresentative, LeadWorkspaceSummary } from '@/app/actions/leads'
-import { DashboardDateFilter } from '@/components/crm/DashboardDateFilter'
 import { LeadsTable } from '@/components/crm/LeadsTableShell'
 import { NewLeadDialog } from '@/components/crm/NewLeadDialog'
 import { Badge } from '@/components/ui/badge'
@@ -65,8 +64,7 @@ type LeadsWorkspaceProps = {
   isSalesAgent: boolean
   referenceTime: string
   openNewLead: boolean
-  from: string
-  to: string
+  selectedLead: LeadWithRepresentative | null
 }
 
 export function LeadsWorkspace({
@@ -89,8 +87,7 @@ export function LeadsWorkspace({
   isSalesAgent,
   referenceTime,
   openNewLead,
-  from,
-  to,
+  selectedLead,
 }: LeadsWorkspaceProps) {
   const router = useRouter()
   const searchParams = useSearchParams()
@@ -184,11 +181,14 @@ export function LeadsWorkspace({
   }
 
   const activePipeline = counts.on_the_process + counts.follow_up
-  const tableFilterKey = [query, status, source, accountType, followUp, selectedRepresentativeId ?? 'all', from, to].join('|')
+  const tableFilterKey = [query, status, source, accountType, followUp, selectedRepresentativeId ?? 'all'].join('|')
   const exportParams = new URLSearchParams(searchParams)
   exportParams.delete('page')
   exportParams.delete('pageSize')
   exportParams.delete('new')
+  exportParams.delete('lead')
+  exportParams.delete('from')
+  exportParams.delete('to')
   const exportHref = `/api/leads/export?${exportParams}`
 
   return (
@@ -199,8 +199,7 @@ export function LeadsWorkspace({
           <p className="mt-1 text-sm text-muted-foreground">Track and manage leads across your sales team.</p>
         </div>
         <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center">
-          {!isSalesAgent && <DashboardDateFilter from={from} to={to} path="/crm/leads" description="Choose when leads were received." />}
-          <Button render={<a href={exportHref} />} variant="outline" size="lg" aria-disabled={!totalLeads} className={!totalLeads ? 'pointer-events-none opacity-50' : undefined}>
+          <Button nativeButton={false} render={<a href={exportHref} />} variant="outline" size="lg" aria-disabled={!totalLeads} className={!totalLeads ? 'pointer-events-none opacity-50' : undefined}>
             <Download data-icon="inline-start" />
             Export filtered leads
           </Button>
@@ -218,7 +217,7 @@ export function LeadsWorkspace({
             </div>
           ) : (
             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-              <LeadMetricCard title="Total leads" value={totalLeads} detail="Received in selected range" icon={<Users />} tone="blue" />
+              <LeadMetricCard title="Total leads" value={totalLeads} detail="All leads" icon={<Users />} tone="blue" />
               <LeadMetricCard title="New leads" value={counts.new} detail={!summary && totalLeads > leads.length ? 'On this page' : 'Not worked yet'} icon={<Target />} tone="violet" />
               <LeadMetricCard title="Active pipeline" value={activePipeline} detail={!summary && totalLeads > leads.length ? 'On this page' : 'In process or follow-up'} icon={<BriefcaseBusiness />} tone="orange" />
               <LeadMetricCard title="Successful" value={counts.successful} detail={!summary && totalLeads > leads.length ? 'On this page' : 'Current successful status'} icon={<UserRoundCheck />} tone="green" />
@@ -241,7 +240,7 @@ export function LeadsWorkspace({
           <Card size="sm" className="overflow-hidden">
             <CardHeader>
               <CardTitle>Filter leads</CardTitle>
-              <CardDescription>{isSalesAgent ? 'Search and organize your assigned lead workload.' : 'Search and narrow the selected received-date cohort.'}</CardDescription>
+              <CardDescription>{isSalesAgent ? 'Search and organize your assigned lead workload.' : 'Search and narrow the complete lead pipeline.'}</CardDescription>
               <CardAction>
                 <Button type="button" variant="ghost" size="sm" onClick={clearFilters}>
                   <RotateCcw data-icon="inline-start" />
@@ -300,6 +299,7 @@ export function LeadsWorkspace({
                 representatives={representatives}
                 canAssignLeads={canAssignLeads}
                 canManageWorkPlan={canManageWorkPlan}
+                initialSelectedLead={selectedLead}
                 totalLeads={totalLeads}
                 page={page}
                 pageSize={pageSize}
@@ -358,8 +358,8 @@ function LeadPipelineCard({ counts, pageScoped = false }: { counts: Record<LeadS
     <Card>
       <CardHeader>
         <CardTitle>Lead pipeline</CardTitle>
-        <CardDescription>{pageScoped ? 'Status breakdown for the currently loaded page.' : 'Current status of leads received in this range.'}</CardDescription>
-        <CardAction><Badge variant="secondary">{pageScoped ? 'Current page' : 'Selected range'}</Badge></CardAction>
+        <CardDescription>{pageScoped ? 'Status breakdown for the currently loaded page.' : 'Current status of all leads.'}</CardDescription>
+        <CardAction><Badge variant="secondary">{pageScoped ? 'Current page' : 'All leads'}</Badge></CardAction>
       </CardHeader>
       <CardContent>
         {total ? (
@@ -390,7 +390,7 @@ function LeadPipelineCard({ counts, pageScoped = false }: { counts: Record<LeadS
               ))}
             </div>
           </div>
-        ) : <p className="py-12 text-center text-sm text-muted-foreground">No leads were received in this range.</p>}
+        ) : <p className="py-12 text-center text-sm text-muted-foreground">No leads found.</p>}
       </CardContent>
     </Card>
   )
@@ -406,7 +406,7 @@ function LeadsBySourceCard({ leads, total, rows: aggregateRows, pageScoped = fal
     <Card>
       <CardHeader>
         <CardTitle>Leads by source</CardTitle>
-        <CardDescription>{pageScoped ? 'Sources represented on the current page.' : 'Where leads in this range originated.'}</CardDescription>
+        <CardDescription>{pageScoped ? 'Sources represented on the current page.' : 'Where all leads originated.'}</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
         {rows.length ? rows.slice(0, 6).map((row) => (
@@ -417,7 +417,7 @@ function LeadsBySourceCard({ leads, total, rows: aggregateRows, pageScoped = fal
             </div>
             <Progress value={largest ? (row.count / largest) * 100 : 0} aria-label={`${formatLabel(row.source)}: ${row.count} leads`} />
           </div>
-        )) : <p className="py-6 text-center text-sm text-muted-foreground">No source data in this range.</p>}
+        )) : <p className="py-6 text-center text-sm text-muted-foreground">No source data.</p>}
       </CardContent>
     </Card>
   )
@@ -439,7 +439,7 @@ function TopRepresentativesCard({ leads, rows: aggregateRows, pageScoped = false
     <Card>
       <CardHeader>
         <CardTitle>Top sales agents by successful leads</CardTitle>
-        <CardDescription>{pageScoped ? 'Successful leads on the current page.' : 'Current successful status in this range.'}</CardDescription>
+        <CardDescription>{pageScoped ? 'Successful leads on the current page.' : 'Current successful status across all leads.'}</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
         {rows.length ? rows.map((row, index) => (
@@ -451,7 +451,7 @@ function TopRepresentativesCard({ leads, rows: aggregateRows, pageScoped = false
             </div>
             <span className="text-right font-semibold tabular-nums">{row.count}</span>
           </div>
-        )) : <p className="py-6 text-center text-sm text-muted-foreground">No successful leads in this range.</p>}
+        )) : <p className="py-6 text-center text-sm text-muted-foreground">No successful leads.</p>}
       </CardContent>
     </Card>
   )

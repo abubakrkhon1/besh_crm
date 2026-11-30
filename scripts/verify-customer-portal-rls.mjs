@@ -53,7 +53,7 @@ try {
     sessionClient.from('customers').select('id').eq('id', CUSTOMER_ID),
     sessionClient.from('fuel_cards').select('card_token,card_fingerprint,provider_card_id').eq('customer_id', CUSTOMER_ID),
   ])
-  for (const result of [ownCustomer, ownDrivers, ownCards, ownTransactions, allCustomers, otherCustomerRead, rawCustomer, rawCardIdentifiers]) {
+  for (const result of [ownCustomer, ownDrivers, ownCards, ownTransactions, allCustomers, otherCustomerRead, rawCustomer]) {
     if (result.error) throw result.error
   }
 
@@ -64,7 +64,7 @@ try {
   assert(allCustomers.data?.length === 1 && allCustomers.data[0].id === CUSTOMER_ID, 'The portal user could enumerate another customer.')
   assert(otherCustomerRead.data?.length === 0, 'The portal user could directly read another customer ID.')
   assert(rawCustomer.data?.length === 0, 'The portal user could read the raw customers table.')
-  assert(rawCardIdentifiers.data?.length === 0, 'The portal user could read internal fuel-card identifiers.')
+  assert(rawCardIdentifiers.error?.code === '42501', 'Internal fuel-card columns must be denied at the privilege boundary.')
 
   const { error: suspendError } = await admin.from('customers').update({ status: 'suspended' }).eq('id', CUSTOMER_ID)
   if (suspendError) throw suspendError
@@ -90,7 +90,7 @@ try {
     ownTenant: { customers: ownCustomer.data.length, drivers: ownDrivers.data.length, cards: ownCards.data.length, transactions: ownTransactions.data.length },
     crossTenantCustomersVisible: otherCustomerRead.data.length,
     rawCrmRowsVisible: rawCustomer.data.length,
-    internalCardRowsVisible: rawCardIdentifiers.data.length,
+    internalCardColumnsDenied: true,
     suspendedCustomerRowsVisible: suspendedRows.length,
     crossTenantUpdateBlocked: true,
   }, null, 2))

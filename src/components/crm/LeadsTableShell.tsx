@@ -44,16 +44,17 @@ type Props = {
   representatives?: Profile[]; selectedRepresentativeId?: string; canAddLead?: boolean; canAssignLeads?: boolean
   canManageWorkPlan?: boolean; showFilters?: boolean; openNewLead?: boolean; totalLeads?: number
   page?: number; pageSize?: number; onPageChange?: (page: number) => void; onPageSizeChange?: (pageSize: number) => void
+  initialSelectedLead?: LeadWithRepresentative | null
 }
 
 export function LeadsTable({
   leads, showRepresentative, embedded = false, paginationKey = '', representatives = [], selectedRepresentativeId,
   canAddLead = false, canAssignLeads = false, canManageWorkPlan = false, showFilters = false, openNewLead = false,
-  totalLeads, page, pageSize, onPageChange, onPageSizeChange,
+  totalLeads, page, pageSize, onPageChange, onPageSizeChange, initialSelectedLead = null,
 }: Props) {
   const router = useRouter()
   const [statusFilter, setStatusFilter] = useState<'all' | LeadStatus>('all')
-  const [selectedLead, setSelectedLead] = useState<LeadWithRepresentative | null>(null)
+  const [selectedLead, setSelectedLead] = useState<LeadWithRepresentative | null>(initialSelectedLead)
   const filteredLeads = useMemo(() => statusFilter === 'all' ? leads : leads.filter((lead) => lead.status === statusFilter), [leads, statusFilter])
   const selectedRepresentative = representatives.find((representative) => representative.id === selectedRepresentativeId)
   const representativeLabel = selectedRepresentative?.full_name ?? selectedRepresentative?.email ?? 'All sales agents'
@@ -92,7 +93,15 @@ export function LeadsTable({
       onPageChange={onPageChange} onPageSizeChange={onPageSizeChange}
     />
 
-    {selectedLead && <LeadDetailsSheet lead={selectedLead} onOpenChange={(open) => !open && setSelectedLead(null)} onUpdated={() => { setSelectedLead(null); router.refresh() }} representatives={representatives} canAssignLeads={canAssignLeads} canManageWorkPlan={canManageWorkPlan} />}
+    {selectedLead && <LeadDetailsSheet lead={selectedLead} onOpenChange={(open) => {
+      if (open) return
+      setSelectedLead(null)
+      if (initialSelectedLead) {
+        const next = new URLSearchParams(window.location.search)
+        next.delete('lead')
+        router.replace(`/crm/leads?${next}`)
+      }
+    }} onUpdated={() => { setSelectedLead(null); router.refresh() }} representatives={representatives} canAssignLeads={canAssignLeads} canManageWorkPlan={canManageWorkPlan} />}
   </div>
 }
 

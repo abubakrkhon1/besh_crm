@@ -25,6 +25,8 @@ export function Header({ profile }: { profile: Profile }) {
       : pathname.startsWith('/crm/customers') ? 'Customers'
         : pathname.startsWith('/crm/fuel-cards') ? 'Fuel Cards'
           : pathname.startsWith('/crm/transactions') ? 'Transactions'
+            : pathname.startsWith('/crm/reports') ? 'Reports'
+            : pathname.startsWith('/crm/settings') ? 'Settings'
             : pathname.startsWith('/crm/leads/new') ? 'Add Lead'
               : pathname.startsWith('/crm/leads') ? 'Leads'
                 : profile.role === 'sales_manager' ? 'Sales Manager Dashboard'

@@ -87,9 +87,6 @@ export async function GET(request: NextRequest) {
 
 function applyFilters(query: any, params: URLSearchParams) {
   const representativeId = validUuid(params.get('rep')) ? params.get('rep') : null
-  const from = validDate(params.get('from')) ? `${params.get('from')}T00:00:00.000Z` : null
-  const toDate = validDate(params.get('to')) ? new Date(`${params.get('to')}T00:00:00.000Z`) : null
-  if (toDate) toDate.setUTCDate(toDate.getUTCDate() + 1)
   const status = validValue(params.get('status'), ['new', 'on_the_process', 'follow_up', 'successful', 'deal_lost'])
   const accountType = validValue(params.get('accountType'), ['prepaid_account', 'deposit', 'credit_line'])
   const source = params.get('source')?.slice(0, 100)
@@ -97,8 +94,6 @@ function applyFilters(query: any, params: URLSearchParams) {
   const followUp = validValue(params.get('followUp'), ['overdue', 'today', 'upcoming', 'unscheduled'])
 
   if (representativeId) query = query.eq('assigned_to_profile_id', representativeId)
-  if (from) query = query.gte('created_at', from)
-  if (toDate) query = query.lt('created_at', toDate.toISOString())
   if (status) query = query.eq('status', status)
   if (accountType) query = query.eq('account_type', accountType)
   if (source) query = query.eq('source', source)
@@ -135,10 +130,6 @@ function validValue<const T extends string>(value: string | null, allowed: reado
 
 function validUuid(value: string | null): value is string {
   return Boolean(value && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value))
-}
-
-function validDate(value: string | null): value is string {
-  return Boolean(value && /^\d{4}-\d{2}-\d{2}$/.test(value) && new Date(`${value}T00:00:00.000Z`).toISOString().slice(0, 10) === value)
 }
 
 function formatLabel(value: string) {

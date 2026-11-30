@@ -22,7 +22,7 @@ const DOCUMENT_OPTIONS = [
 
 type DocumentType = (typeof DOCUMENT_OPTIONS)[number][0]
 
-export function RequestDocumentsDialog({ applicationId, disabled = false }: { applicationId: string; disabled?: boolean }) {
+export function RequestDocumentsDialog({ applicationId, disabled = false, onCompleted }: { applicationId: string; disabled?: boolean; onCompleted?: () => void }) {
   const router = useRouter()
   const [open, setOpen] = useState(false)
   const [selected, setSelected] = useState<DocumentType[]>([])
@@ -61,6 +61,7 @@ export function RequestDocumentsDialog({ applicationId, disabled = false }: { ap
         setWarning(result.warning ?? null)
         if (result.warning) toast.warning('Request saved, but the email was not delivered.')
         else toast.success('Document request sent to the applicant.')
+        onCompleted?.()
         router.refresh()
       } finally {
         submittingRef.current = false
@@ -76,7 +77,7 @@ export function RequestDocumentsDialog({ applicationId, disabled = false }: { ap
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogTrigger render={<Button type="button" variant="outline" className="h-11 px-5 text-sm" disabled={disabled} />}>
+      <DialogTrigger render={<Button type="button" variant="outline" disabled={disabled} />}>
         <FileInput data-icon="inline-start" />Request Documents
       </DialogTrigger>
       <DialogContent className="sm:max-w-lg">

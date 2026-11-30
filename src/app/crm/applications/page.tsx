@@ -7,12 +7,11 @@ type SearchParams = Promise<Record<string, string | string[] | undefined>>
 export default async function ApplicationsPage({ searchParams }: { searchParams: SearchParams }) {
   const params = await searchParams
   const status = enumParam(params.status, ['pending', 'under_review', 'needs_documents', 'approved', 'denied'] as const)
-  const dateFilter = enumParam(params.date, ['all', 'this_month', 'last_30_days'] as const) ?? 'all'
   const query = stringParam(params.q)?.slice(0, 100) ?? ''
   const page = positiveInteger(params.page, 1)
   const pageSize = [10, 25, 50, 100].includes(positiveInteger(params.pageSize, 25)) ? positiveInteger(params.pageSize, 25) : 25
   const [applicationPage, summary] = await Promise.all([
-    getApplicationPage({ page, pageSize, search: query, status: status as ApplicationStatus | undefined, dateFilter }),
+    getApplicationPage({ page, pageSize, search: query, status: status as ApplicationStatus | undefined }),
     getApplicationSummary(),
   ])
 
@@ -24,7 +23,6 @@ export default async function ApplicationsPage({ searchParams }: { searchParams:
     summary={summary}
     initialSearch={query}
     initialStatus={status ?? 'all'}
-    initialDateFilter={dateFilter}
   />
 }
 

@@ -16,6 +16,21 @@ function query<T>(result: { data: T; error: null }) {
 describe('mobile verified provider stations', () => {
   beforeEach(() => vi.clearAllMocks())
 
+  it('requires an active driver profile before loading mobile data', async () => {
+    const profile = query({ data: null, error: null })
+    const admin = {
+      auth: { getUser: vi.fn(async () => ({ data: { user: { id: 'auth-a' } }, error: null })) },
+      from: vi.fn(() => profile),
+    }
+    mocks.createAdminClient.mockReturnValue(admin)
+    const response = await GET(new Request('https://crm.example/api/mobile/stations?south=30&west=-88&north=31&east=-87', {
+      headers: { authorization: 'Bearer valid-token' },
+    }))
+    expect(response.status).toBe(403)
+    expect(admin.from.mock.calls).toEqual([['profiles']])
+    expect(profile.eq.mock.calls).toEqual([['auth_user_id', 'auth-a'], ['role', 'driver'], ['is_active', true]])
+  })
+
   it('returns only the verified-location query with provider file prices', async () => {
     const driverQuery = query({ data: { id: 'driver-a', status: 'active', onboarding_status: 'active', customers: { status: 'active' } }, error: null })
     const stationQuery = query({ data: [{
@@ -26,7 +41,10 @@ describe('mobile verified provider stations', () => {
     }], error: null })
     const admin = {
       auth: { getUser: vi.fn(async () => ({ data: { user: { id: 'auth-a' } }, error: null })) },
-      from: vi.fn((table: string) => table === 'drivers' ? driverQuery : stationQuery),
+      from: vi.fn((table: string) => {
+        if (table === 'profiles') return query({ data: { id: 'profile-a' }, error: null })
+        return table === 'drivers' ? driverQuery : stationQuery
+      }),
     }
     mocks.createAdminClient.mockReturnValue(admin)
 

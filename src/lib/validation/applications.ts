@@ -54,6 +54,10 @@ export type ApplicationSubmission = z.infer<typeof applicationSubmissionSchema>
 
 export const applicationReviewSchema = z.object({
   id: z.string().uuid(),
-  status: z.enum(['approved', 'denied']),
+  status: z.enum(['under_review', 'approved', 'denied']),
   denialReason: z.string().trim().max(2_000).optional(),
+}).superRefine((value, context) => {
+  if (value.status === 'denied' && !value.denialReason) {
+    context.addIssue({ code: 'custom', path: ['denialReason'], message: 'Enter a reason for denying the application.' })
+  }
 })

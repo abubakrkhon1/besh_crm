@@ -1,16 +1,14 @@
 'use server'
 
-import { createHash, createHmac } from 'node:crypto'
+import { createHmac } from 'node:crypto'
 import { revalidatePath } from 'next/cache'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { requireRoles } from '@/lib/supabase/server'
-import { cardLimitsActionSchema, cardOrderActionSchema, cardPinActionSchema, cardRemovalActionSchema, cardReplacementActionSchema, cardStatusActionSchema, validateWexEnvironment } from '@/lib/integrations/wex/schemas'
-import { createAndSubmitCardOrder, getAllowedOrderTypes, getCardRefreshingLimits, getCardSummariesV2, getCardV2, loginToWex, removeWexCard, replaceWexCard, setCardRefreshingLimits, setCardV2, setWexCardPin } from '@/lib/integrations/wex/client'
+import { cardLimitsActionSchema, cardPinActionSchema, cardStatusActionSchema, validateWexEnvironment } from '@/lib/integrations/wex/schemas'
+import { getCardRefreshingLimits, getCardSummariesV2, getCardV2, loginToWex, setCardRefreshingLimits, setCardV2, setWexCardPin } from '@/lib/integrations/wex/client'
 import { WexError } from '@/lib/integrations/wex/errors'
-import type { WexAllowedOrderType } from '@/lib/integrations/wex/types'
 
 const CARD_MANAGEMENT_ROLES = ['owner', 'general_manager'] as const
-const CARD_ISSUER_ROLES = ['owner', 'general_manager'] as const
 type Db = ReturnType<typeof createAdminClient>
 type OperationType = 'freeze' | 'unfreeze' | 'set_limits' | 'issue' | 'replace_lost' | 'replace_stolen' | 'reissue_damaged' | 'set_pin' | 'remove'
 
@@ -120,12 +118,6 @@ async function authorizeCardManager() {
   return profile
 }
 
-async function authorizeCardIssuer() {
-  const { profile, error } = await requireRoles(CARD_ISSUER_ROLES)
-  if (error || !profile) return null
-  return profile
-}
-
 async function authorizeCardTarget(
   db: Db,
   _profile: { role: string },
@@ -150,24 +142,6 @@ function revalidateCardViews(cardId: string) {
 
 function configurationReady() {
   return validateWexEnvironment().ok
-}
-
-function newYorkBusinessDate() {
-  const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date())
-  const value = new Map(parts.map((part) => [part.type, part.value]))
-  return `${value.get('year')}-${value.get('month')}-${value.get('day')}`
-}
-
-function orderFingerprint(order: ReturnType<typeof cardOrderActionSchema.parse>) {
-  const normalized = {
-    businessDate: newYorkBusinessDate(), customerId: order.customerId, orderType: order.orderType,
-    policyNumber: order.policyNumber, cardStyle: order.cardStyle, embossedName: order.embossedName.toUpperCase(),
-    recipient: `${order.shipToFirst} ${order.shipToLast}`.toUpperCase(),
-    address1: order.shipToAddress1.toUpperCase(), address2: order.shipToAddress2.toUpperCase(),
-    city: order.shipToCity.toUpperCase(), state: order.shipToState, zip: order.shipToZip,
-    shippingMethod: order.shippingMethod, rushProcessing: order.rushProcessing, cardCarrier: order.cardCarrier.toUpperCase(),
-  }
-  return createHash('sha256').update(JSON.stringify(normalized)).digest('hex')
 }
 
 async function resolveProviderCard(db: Db, fuelCardId: string, clientId: string) {
@@ -307,157 +281,6 @@ export async function setFuelCardLimits(input: unknown): Promise<CardManagementR
   }
 }
 
-export async function loadWexCardOrderOptions(): Promise<{ ok: boolean, options: WexAllowedOrderType[], message: string }> {
-  const profile = await authorizeCardIssuer()
-  if (!profile) return { ok: false, options: [], message: 'Only owners and general managers can issue cards.' }
-  if (!configurationReady()) return { ok: false, options: [], message: 'WEX card management is not fully configured.' }
-  try {
-    const clientId = await loginToWex()
-    const options = await getAllowedOrderTypes(clientId)
-    return options.length
-      ? { ok: true, options, message: 'WEX card-order options loaded.' }
-      : { ok: false, options: [], message: 'WEX has not enabled API card ordering for this account. Ask the WEX account representative to enable an allowed card-order type.' }
-  } catch (error) {
-    return { ok: false, options: [], message: publicError(error, 'WEX card-order options could not be loaded.') }
-  }
-}
-
-export async function issueFuelCard(input: unknown): Promise<CardManagementResult> {
-  const profile = await authorizeCardIssuer()
-  if (!profile) return { ok: false, message: 'Only owners and general managers can issue cards.' }
-  const parsed = cardOrderActionSchema.safeParse(input)
-  if (!parsed.success) return { ok: false, message: parsed.error.issues[0]?.message ?? 'Enter valid card-order details.' }
-  if (!configurationReady()) return { ok: false, message: 'WEX card management is not fully configured.' }
-
-  const db = createAdminClient()
-  let operationId: string | null = null
-  let mutationSent = false
-  try {
-    const started = await beginOperation(db, {
-      idempotencyKey: parsed.data.idempotencyKey, type: 'issue', requestedBy: profile.auth_user_id,
-      customerId: parsed.data.customerId,
-      requestFingerprint: orderFingerprint(parsed.data),
-      requestSummary: {
-        orderType: parsed.data.orderType, policyNumber: parsed.data.policyNumber, cardStyle: parsed.data.cardStyle,
-        embossedName: parsed.data.embossedName, recipient: `${parsed.data.shipToFirst} ${parsed.data.shipToLast}`,
-        city: parsed.data.shipToCity, state: parsed.data.shipToState, zip: parsed.data.shipToZip,
-        shippingMethod: parsed.data.shippingMethod, rushProcessing: parsed.data.rushProcessing,
-      },
-    })
-    const activeOperationId = String(started.operation.id)
-    operationId = activeOperationId
-    if (started.existing) return existingOperationResult(started.operation)
-    const clientId = await loginToWex()
-    const allowed = await getAllowedOrderTypes(clientId)
-    const selected = allowed.find((option) => option.orderType === parsed.data.orderType
-      && option.defaultPolicy === parsed.data.policyNumber && option.defaultCardStyle === parsed.data.cardStyle)
-    if (!selected) throw new WexError('WEX has not enabled the selected card-order type for this account.', 'provider_rejected')
-    mutationSent = true
-    const result = await createAndSubmitCardOrder(clientId, {
-      policyNumber: parsed.data.policyNumber, orderType: parsed.data.orderType, cardStyle: parsed.data.cardStyle,
-      embossedName: parsed.data.embossedName, shipToFirst: parsed.data.shipToFirst, shipToLast: parsed.data.shipToLast,
-      shipToAddress1: parsed.data.shipToAddress1, shipToAddress2: parsed.data.shipToAddress2,
-      shipToCity: parsed.data.shipToCity, shipToState: parsed.data.shipToState, shipToZip: parsed.data.shipToZip,
-      shipToCountry: 'US', shippingMethod: parsed.data.shippingMethod,
-      rushProcessing: parsed.data.rushProcessing ? 'Y' : 'N', cardCarrier: parsed.data.cardCarrier,
-    })
-    if (!result.orderId) {
-      await finishOperation(db, activeOperationId, { status: 'needs_attention', resultSummary: { submitted: true }, errorCode: 'ORDER_ID_MISSING', errorMessage: 'WEX accepted the order but did not return an order number.' })
-      return { ok: false, operationId: activeOperationId, message: 'WEX accepted the order but returned no order number. The request was marked for review.' }
-    }
-    await finishOperation(db, activeOperationId, { status: 'succeeded', providerReference: result.orderId, resultSummary: { orderId: result.orderId, submitted: true } })
-    revalidatePath('/crm/fuel-cards')
-    return { ok: true, operationId: activeOperationId, providerReference: result.orderId, message: `Card order ${result.orderId} submitted to WEX.` }
-  } catch (error) {
-    const message = error instanceof Error && error.message === 'CARD_MANAGEMENT_MIGRATION_MISSING'
-      ? 'Apply the card-management database migration before using this action.'
-      : publicError(error, 'WEX could not submit the card order.')
-    if (operationId) await finishOperation(db, operationId, {
-      status: mutationSent ? 'needs_attention' : 'failed', errorCode: error instanceof WexError ? error.kind : 'INTERNAL', errorMessage: message,
-    })
-    return { ok: false, operationId: operationId ?? undefined, message }
-  }
-}
-
-export async function replaceFuelCard(input: unknown): Promise<CardManagementResult> {
-  const profile = await authorizeCardManager()
-  if (!profile) return { ok: false, message: 'You do not have permission to replace cards.' }
-  const parsed = cardReplacementActionSchema.safeParse(input)
-  if (!parsed.success) return { ok: false, message: parsed.error.issues[0]?.message ?? 'Enter valid replacement details.' }
-  if (!configurationReady()) return { ok: false, message: 'WEX card management is not fully configured.' }
-
-  const db = createAdminClient()
-  let operationId: string | null = null
-  let mutationSent = false
-  const operationType: OperationType = parsed.data.replacementType === 'damaged'
-    ? 'reissue_damaged'
-    : parsed.data.replacementType === 'stolen' ? 'replace_stolen' : 'replace_lost'
-  try {
-    const authorizedCard = await authorizeCardTarget(db, profile, parsed.data.fuelCardId)
-    if (!authorizedCard) return { ok: false, message: 'This fuel card is not available to your account.' }
-    const started = await beginOperation(db, {
-      idempotencyKey: parsed.data.idempotencyKey,
-      type: operationType,
-      requestedBy: profile.auth_user_id,
-      fuelCardId: parsed.data.fuelCardId,
-      customerId: authorizedCard.customer_id,
-      requestSummary: {
-        replacementType: parsed.data.replacementType,
-        recipient: `${parsed.data.shipToFirst} ${parsed.data.shipToLast}`,
-        city: parsed.data.shipToCity,
-        state: parsed.data.shipToState,
-        zip: parsed.data.shipToZip,
-        shippingMethod: parsed.data.shippingMethod,
-        rushProcessing: parsed.data.rushProcessing,
-        reason: parsed.data.reason,
-      },
-    })
-    const activeOperationId = String(started.operation.id)
-    operationId = activeOperationId
-    if (started.existing) return existingOperationResult(started.operation)
-
-    const clientId = await loginToWex()
-    const { localCard, providerCard } = await resolveProviderCard(db, parsed.data.fuelCardId, clientId)
-    if (localCard.customer_id !== authorizedCard.customer_id) throw new WexError('The selected card changed accounts before WEX was contacted.', 'validation')
-    mutationSent = true
-    const result = await replaceWexCard(clientId, {
-      cardNumber: providerCard.cardNumber,
-      shipToFirst: parsed.data.shipToFirst,
-      shipToLast: parsed.data.shipToLast,
-      shipToAddress1: parsed.data.shipToAddress1,
-      shipToAddress2: parsed.data.shipToAddress2,
-      shipToCity: parsed.data.shipToCity,
-      shipToState: parsed.data.shipToState,
-      shipToZip: parsed.data.shipToZip,
-      shipToCountry: 'US',
-      shippingMethod: parsed.data.shippingMethod,
-      rushProcessing: parsed.data.rushProcessing ? 'Y' : 'N',
-      reason: parsed.data.reason,
-    }, parsed.data.replacementType === 'damaged')
-    if (!result.orderId) {
-      await finishOperation(db, activeOperationId, {
-        status: 'needs_attention', resultSummary: { submitted: true }, errorCode: 'ORDER_ID_MISSING',
-        errorMessage: 'WEX accepted the replacement but did not return an order number.',
-      })
-      return { ok: false, operationId: activeOperationId, message: 'WEX accepted the replacement but returned no order number. The request was marked for review.' }
-    }
-    await finishOperation(db, activeOperationId, {
-      status: 'succeeded', providerReference: result.orderId,
-      resultSummary: { orderId: result.orderId, replacementType: parsed.data.replacementType, submitted: true },
-    })
-    revalidateCardViews(localCard.id)
-    return { ok: true, operationId: activeOperationId, providerReference: result.orderId, message: `Replacement order ${result.orderId} submitted to WEX.` }
-  } catch (error) {
-    const message = error instanceof Error && error.message === 'CARD_MANAGEMENT_MIGRATION_MISSING'
-      ? 'Apply the card-replacement database migration before using this action.'
-      : publicError(error, 'WEX could not submit the replacement request.')
-    if (operationId) await finishOperation(db, operationId, {
-      status: mutationSent ? 'needs_attention' : 'failed', errorCode: error instanceof WexError ? error.kind : 'INTERNAL', errorMessage: message,
-    })
-    return { ok: false, operationId: operationId ?? undefined, message }
-  }
-}
-
 export async function changeFuelCardPin(input: unknown): Promise<CardManagementResult> {
   const profile = await authorizeCardManager()
   if (!profile) return { ok: false, message: 'You do not have permission to change card PINs.' }
@@ -475,35 +298,6 @@ export async function changeFuelCardPin(input: unknown): Promise<CardManagementR
     revalidateCardViews(card.id); return { ok: true, operationId, message: 'Card PIN changed in WEX.' }
   } catch (error) {
     const message = publicError(error, 'WEX could not change this card PIN.')
-    if (operationId) await finishOperation(db, operationId, { status: mutationSent ? 'needs_attention' : 'failed', errorCode: error instanceof WexError ? error.kind : 'INTERNAL', errorMessage: message })
-    return { ok: false, operationId: operationId ?? undefined, message }
-  }
-}
-
-export async function removeFuelCard(input: unknown): Promise<CardManagementResult> {
-  const profile = await authorizeCardManager()
-  if (!profile) return { ok: false, message: 'You do not have permission to remove cards.' }
-  const parsed = cardRemovalActionSchema.safeParse(input)
-  if (!parsed.success) return { ok: false, message: 'Type REMOVE to confirm this permanent provider action.' }
-  const db = createAdminClient(); let operationId: string | null = null; let mutationSent = false
-  try {
-    const card = await authorizeCardTarget(db, profile, parsed.data.fuelCardId)
-    if (!card) return { ok: false, message: 'This fuel card is unavailable.' }
-    const started = await beginOperation(db, { idempotencyKey: parsed.data.idempotencyKey, type: 'remove', requestedBy: profile.auth_user_id, fuelCardId: card.id, customerId: card.customer_id, requestSummary: { permanent: true } })
-    operationId = String(started.operation.id); if (started.existing) return existingOperationResult(started.operation)
-    const clientId = await loginToWex(); const { providerCard } = await resolveProviderCard(db, card.id, clientId)
-    mutationSent = true; await removeWexCard(clientId, providerCard.cardNumber)
-    const remaining = await getCardSummariesV2(clientId)
-    const stillPresent = remaining.some((item) => fingerprintCard(item.cardNumber) === fingerprintCard(providerCard.cardNumber))
-    if (stillPresent) {
-      await finishOperation(db, operationId, { status: 'needs_attention', errorCode: 'READBACK_MISMATCH', errorMessage: 'WEX accepted removal but the card remains in inventory.' })
-      return { ok: false, operationId, message: 'WEX did not confirm removal. The operation was marked for review.' }
-    }
-    await db.from('fuel_cards').update({ status: 'REMOVED', last_synced_at: new Date().toISOString() }).eq('id', card.id)
-    await finishOperation(db, operationId, { status: 'succeeded', resultSummary: { removed: true } })
-    revalidateCardViews(card.id); return { ok: true, operationId, message: 'Card removed from WEX.' }
-  } catch (error) {
-    const message = publicError(error, 'WEX could not remove this card.')
     if (operationId) await finishOperation(db, operationId, { status: mutationSent ? 'needs_attention' : 'failed', errorCode: error instanceof WexError ? error.kind : 'INTERNAL', errorMessage: message })
     return { ok: false, operationId: operationId ?? undefined, message }
   }

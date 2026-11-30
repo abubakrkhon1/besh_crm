@@ -6,11 +6,13 @@ import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } f
 const applicationConfig = {
   applications: { label: 'Applications' },
   pending: { label: 'Pending', color: 'var(--chart-4)' },
+  underReview: { label: 'Under Review', color: 'var(--chart-1)' },
   approved: { label: 'Approved', color: 'var(--chart-2)' },
+  needsDocuments: { label: 'Needs Documents', color: 'var(--chart-3)' },
   denied: { label: 'Denied', color: 'var(--destructive)' },
 } satisfies ChartConfig
 
-export function ApplicationPipelineChart({ counts }: { counts: { pending: number; approved: number; denied: number } }) {
+export function ApplicationPipelineChart({ counts }: { counts: { pending: number; underReview: number; approved: number; needsDocuments: number; denied: number } }) {
   const data = Object.entries(counts).map(([status, applications]) => ({ status, applications, fill: `var(--color-${status})` }))
   const total = data.reduce((sum, item) => sum + item.applications, 0)
 

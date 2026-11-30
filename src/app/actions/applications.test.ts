@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
   requireRoles: vi.fn(),
   revalidatePath: vi.fn(),
   createAdminClient: vi.fn(),
+  sendApplicationEmail: vi.fn(),
 }))
 
 vi.mock('next/cache', () => ({ revalidatePath: mocks.revalidatePath }))
@@ -14,12 +15,16 @@ vi.mock('@/lib/application-access', () => ({
   withoutSensitiveApplicationFields: vi.fn(),
 }))
 vi.mock('@/lib/validation/applications', async () => vi.importActual('../../lib/validation/applications'))
+vi.mock('@/lib/email/resend', () => ({
+  escapeEmailHtml: (value: string) => value,
+  sendApplicationEmail: mocks.sendApplicationEmail,
+}))
 vi.mock('@/lib/supabase/server', () => ({
   createClient: mocks.createClient,
   requireRoles: mocks.requireRoles,
 }))
 
-import { getApplicationPage, updateApplicationStatus } from './applications'
+import { getApplicationPage, getApplicationSummary, updateApplicationStatus } from './applications'
 
 const applicationId = 'a27c4036-8de5-44a3-b0cd-5cd6ca3d63db'
 
@@ -40,10 +45,18 @@ describe('updateApplicationStatus', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mocks.requireRoles.mockResolvedValue({ error: null, profile: { role: 'sales_manager' } })
+    mocks.sendApplicationEmail.mockResolvedValue({ sent: true, providerMessageId: 'email-1' })
+    const adminQuery = {
+      select: vi.fn(), eq: vi.fn(), maybeSingle: vi.fn().mockResolvedValue({ data: { company_legal_name: 'Acme', first_name: 'Ava', email: 'ava@example.com' } }),
+      insert: vi.fn().mockResolvedValue({ error: null }),
+    }
+    adminQuery.select.mockReturnValue(adminQuery)
+    adminQuery.eq.mockReturnValue(adminQuery)
+    mocks.createAdminClient.mockReturnValue({ from: vi.fn().mockReturnValue(adminQuery) })
   })
 
-  it('rejects non-decision statuses before opening a database client', async () => {
-    await expect(updateApplicationStatus(applicationId, 'under_review')).resolves.toEqual({
+  it('rejects unsupported statuses before opening a database client', async () => {
+    await expect(updateApplicationStatus(applicationId, 'pending')).resolves.toEqual({
       error: 'Invalid application review decision.',
     })
     expect(mocks.createClient).not.toHaveBeenCalled()
@@ -60,6 +73,16 @@ describe('updateApplicationStatus', () => {
       denial_reason: null,
     }))
     expect(mocks.revalidatePath).toHaveBeenCalledWith(`/crm/applications/${applicationId}`)
+    expect(mocks.sendApplicationEmail).toHaveBeenCalledWith(expect.objectContaining({ to: 'ava@example.com' }))
+  })
+
+  it('starts review without final-decision metadata or applicant email', async () => {
+    const db = client({ error: null })
+    mocks.createClient.mockResolvedValue(db)
+
+    await expect(updateApplicationStatus(applicationId, 'under_review')).resolves.toEqual({ success: true })
+    expect(db.query.update).toHaveBeenCalledWith({ status: 'under_review' })
+    expect(mocks.sendApplicationEmail).not.toHaveBeenCalled()
   })
 
   it('returns a conflict when the database rejects a stale or terminal transition', async () => {
@@ -69,6 +92,22 @@ describe('updateApplicationStatus', () => {
       error: 'This application changed after you opened it. Refresh and review its current status.',
     })
     expect(mocks.revalidatePath).not.toHaveBeenCalled()
+  })
+})
+
+describe('getApplicationSummary', () => {
+  it.each([
+    { count: 0, error: null, available: true },
+    { count: null, error: null, available: false },
+    { count: null, error: { message: 'Query failed' }, available: false },
+  ])('distinguishes an empty pipeline from missing counts ($available, $error)', async ({ count, error, available }) => {
+    mocks.requireRoles.mockResolvedValue({ error: null })
+    const result = { count, error }
+    const query = { eq: () => ({ ...result, gte: () => ({ count: 0, error: null }) }) }
+    mocks.createAdminClient.mockReturnValue({ from: () => ({ select: () => query }) })
+    const summary = await getApplicationSummary()
+    if (available) expect(summary).toEqual({ pending: 0, underReview: 0, needsDocuments: 0, approved: 0, denied: 0, approvedThisMonth: 0 })
+    else expect(summary).toBeNull()
   })
 })
 

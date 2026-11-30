@@ -1,4 +1,4 @@
-import { getLeadPage, getLeadWorkspaceSummary, getSalesAgents } from '@/app/actions/leads'
+import { getLeadById, getLeadPage, getLeadWorkspaceSummary, getSalesAgents } from '@/app/actions/leads'
 import { LeadsWorkspace } from '@/components/crm/LeadsWorkspace'
 import { getCurrentProfile } from '@/lib/supabase/server'
 import type { LeadAccountType, LeadStatus } from '@/types/database.types'
@@ -10,7 +10,6 @@ export default async function LeadsPage({ searchParams }: { searchParams: LeadsS
   const profile = await getCurrentProfile()
   const params = await searchParams
   const rep = getStringParam(params.rep)
-  const range = getLeadsDateRange(params)
   const canFilterRepresentatives = profile?.role !== 'sales_agent'
   const representatives = canFilterRepresentatives ? await getSalesAgents() : []
   const validRepresentativeId = representatives.some((representative) => representative.id === rep) ? rep : undefined
@@ -24,8 +23,6 @@ export default async function LeadsPage({ searchParams }: { searchParams: LeadsS
   const timezoneOffsetMinutes = getTimezoneOffset(params.tz)
   const leadFilters = {
     representativeId: selectedRepresentative,
-    rangeStart: isSalesAgent ? undefined : range.rangeStart,
-    rangeEnd: isSalesAgent ? undefined : range.rangeEnd,
     search: query,
     status: status as LeadStatus | undefined,
     source,
@@ -33,13 +30,15 @@ export default async function LeadsPage({ searchParams }: { searchParams: LeadsS
     followUp: followUp as LeadFollowUpBucket | undefined,
     timezoneOffsetMinutes,
   }
-  const [leadPage, summary] = await Promise.all([
+  const selectedLeadId = getStringParam(params.lead)
+  const [leadPage, summary, selectedLead] = await Promise.all([
     getLeadPage({
       ...leadFilters,
       page: getPositiveInteger(params.page, 1),
       pageSize: getPageSize(params.pageSize),
     }),
     getLeadWorkspaceSummary(leadFilters),
+    selectedLeadId ? getLeadById(selectedLeadId) : Promise.resolve(null),
   ])
 
   return (
@@ -63,30 +62,9 @@ export default async function LeadsPage({ searchParams }: { searchParams: LeadsS
       isSalesAgent={isSalesAgent}
       referenceTime={new Date().toISOString()}
       openNewLead={getStringParam(params.new) === '1'}
-      from={range.from}
-      to={range.to}
+      selectedLead={selectedLead}
     />
   )
-}
-
-function getLeadsDateRange(params: Awaited<LeadsSearchParams>) {
-  const now = new Date()
-  const thirtyDaysAgo = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - 29))
-  const defaultRange = {
-    from: thirtyDaysAgo.toISOString().slice(0, 10),
-    to: now.toISOString().slice(0, 10),
-  }
-  const from = getStringParam(params.from) ?? defaultRange.from
-  const to = getStringParam(params.to) ?? defaultRange.to
-  const validRange = isDateInputValue(from) && isDateInputValue(to) && from <= to ? { from, to } : defaultRange
-  const inclusiveEnd = new Date(`${validRange.to}T00:00:00.000Z`)
-  inclusiveEnd.setUTCDate(inclusiveEnd.getUTCDate() + 1)
-
-  return {
-    ...validRange,
-    rangeStart: new Date(`${validRange.from}T00:00:00.000Z`).toISOString(),
-    rangeEnd: inclusiveEnd.toISOString(),
-  }
 }
 
 function getStringParam(value: string | string[] | undefined) {
@@ -111,9 +89,4 @@ function getEnumParam<const T extends readonly string[]>(value: string | string[
 function getTimezoneOffset(value: string | string[] | undefined) {
   const parsed = Number(getStringParam(value))
   return Number.isInteger(parsed) && parsed >= -840 && parsed <= 840 ? parsed : 0
-}
-
-function isDateInputValue(value: string) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
-  return new Date(`${value}T00:00:00.000Z`).toISOString().slice(0, 10) === value
 }

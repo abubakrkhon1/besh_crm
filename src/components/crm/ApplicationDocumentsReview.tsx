@@ -21,7 +21,7 @@ type ReviewRequest = {
   created_at: string; documents: ReviewDocument[];
 }
 
-export function ApplicationDocumentsReview({ requests }: { requests: ReviewRequest[] }) {
+export function ApplicationDocumentsReview({ requests, readOnly = false }: { requests: ReviewRequest[]; readOnly?: boolean }) {
   const router = useRouter()
   const [activeId, setActiveId] = useState<string | null>(null)
   const [isPending, startTransition] = useTransition()
@@ -87,7 +87,7 @@ export function ApplicationDocumentsReview({ requests }: { requests: ReviewReque
                     <Button type="button" variant="outline" size="sm" onClick={() => download(document)} disabled={isPending && activeId === document.id}>
                       <Download data-icon="inline-start" />Download
                     </Button>
-                    {current && document.review_status === 'uploaded' && (
+                    {!readOnly && current && document.review_status === 'uploaded' && (
                       <>
                         <ReplacementDialog document={document} onComplete={() => router.refresh()} />
                         <Button type="button" size="sm" onClick={() => accept(document)} disabled={isPending}>
